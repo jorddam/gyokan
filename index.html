@@ -649,7 +649,8 @@ async function importEpub(file){
 }
 
 /* ---------- home: today, shelf, vocab, settings ---------- */
-let toastT;function toast(msg,ms=2600){let t=$('.toast');if(!t){t=h('div',{class:'toast',role:'status'});document.body.append(t);}t.textContent=msg;t.hidden=false;clearTimeout(toastT);if(ms)toastT=setTimeout(()=>{t.hidden=true;},ms);}
+const BUILD=50; // shown in settings and sent with the sync record, so devices on different versions can be told apart
+let toastT;function toast(msg,ms=2600,act){let t=$('.toast');if(!t){t=h('div',{class:'toast',role:'status'});document.body.append(t);}t.textContent=msg;if(act)t.append(h('button',{style:'margin-left:12px;padding:4px 12px;border-radius:999px;border:1px solid currentColor;background:none;color:inherit;font:inherit',onclick:()=>{t.hidden=true;act.fn();}},act.label));t.hidden=false;clearTimeout(toastT);if(ms)toastT=setTimeout(()=>{t.hidden=true;},ms);}
 async function addFiles(files){files=[...files].filter(f=>/\.epub$/i.test(f.name)||f.type==='application/epub+zip');if(!files.length){toast('EPUBファイルを選んでください');return;}
   let ok=0;const dup=[];for(let i=0;i<files.length;i++){toast(`取り込み中 ${i+1}/${files.length}`,0);try{await importEpub(files[i]);ok++;}catch(e){if(e.dup){dup.push(e.dup);continue;}console.error(e);toast(`${files[i].name}：${e.message||'読み込めませんでした'}`,4200);await new Promise(r=>setTimeout(r,1800));}}
   const dm=dup.length===1?`「${dup[0]}」はすでに本棚にあります`:dup.length?`${dup.length}冊はすでに本棚にあります`:'';
@@ -795,7 +796,7 @@ async function renderQuotes(root,books){
     root.append(h('div',{class:'qbook'},`『${mine[0].book}』`));
     for(const q of mine){let where='';if(bk)for(let i=q.ch;i>=0&&!where;i--)where=(bk.chapters[i]||{}).title||'';
       ul.append(h('li',null,h('p',{class:'q'},q.text),q.ink&&q.ink.strokes&&q.ink.strokes.length?h('img',{class:'q-ink',alt:'手書きメモ',src:inkImage(q.ink)}):null,h('div',{class:'acts'},h('span',null,where),
-        bk?h('button',{onclick:async()=>{bk.pos={ch:q.ch,off:q.off};await DB.put('books',bk);openBook(bk.id);}},'本文を開く'):null,
+        bk?h('button',{onclick:async()=>{openBook(bk.id,{ch:q.ch,off:q.off});}},'本文を開く'):null,
         h('button',{onclick:async()=>{try{await navigator.clipboard.writeText(q.text);toast('コピーしました');}catch(e){toast('コピーできませんでした');}}},'コピー'),
         h('button',{onclick:async()=>{await DB.del('quotes',q.id);renderHome();}},'削除'))));}
     root.append(ul);}
@@ -804,7 +805,7 @@ async function renderQuotes(root,books){
 /* vocab bank + study (spaced repetition with two answers) */
 const DAY=86400000,dayStart=t=>{const d=new Date(t);d.setHours(0,0,0,0);return d.getTime();};
 const markSent=v=>{const p=h('p',{class:'sent'});p.append(v.sent.slice(0,v.ws),h('mark',null,v.sent.slice(v.ws,v.we)),v.sent.slice(v.we));return p;};
-async function openSource(v){const b=await DB.get('books',v.bookId);if(!b){toast('この本は本棚にありません');return;}b.pos={ch:v.ch,off:v.off};await DB.put('books',b);$('#study').hidden=true;openBook(b.id);}
+async function openSource(v){const b=await DB.get('books',v.bookId);if(!b){toast('この本は本棚にありません');return;}$('#study').hidden=true;openBook(b.id,{ch:v.ch,off:v.off});}
 /* ---------- word review: spaced repetition ----------
    Each word carries an interval and an ease. Four answers: again (back into this session), hard, good, easy.
    A day's session is capped (reviews and new words); what is over the cap simply waits, and no backlog is shown.
@@ -876,7 +877,7 @@ async function makeBackup(){const books=await DB.all('books');await stampEdits(b
   {const fl=LS.get('folders',[]),used=[...new Set(books.map(b=>b.folder).filter(f=>f&&!fl.includes(f)))];if(used.length){const was=syncApplying;syncApplying=true;LS.set('folders',fl.concat(used));syncApplying=was;}} // every folder a book sits in is on the list
   const row=b=>({title:b.title,author:b.author,total:b.total,added:b.added,pos:b.pos,posAt:b.posAt||undefined,progress:b.progress,status:b.status,opened:b.opened,edited:b.edited||undefined,folder:b.folder||'',fav:!!b.fav,read:b.read||undefined,unread:b.unread||undefined,people:b.people||undefined,paper:b.paper||undefined,font:b.font||undefined,fontPick:b.fontPick||undefined,sheet:b.sheet||undefined,pkg:b.pkg||undefined});
   const mine=books.map(row),waiting=LS.get('pending',[]).filter(p=>!books.some(b=>sameBook(b,p)));
-  return {app:'gyokan',v:2,when:new Date().toISOString(),settings:S,plan:LS.get('plan',null),rot:LS.get('rot',{}),known:[...Known],log:LS.get('log',{}),readlog:LS.get('readlog',{}),quizlog:LS.get('quizlog',{}),home:LS.get('homeFolder',''),srsDay:LS.get('srsDay',null),setAt:LS.get('setAt',0),foldersAt:LS.get('foldersAt',0),knownAt:LS.get('knownAt',0),
+  return {app:'gyokan',v:2,when:new Date().toISOString(),settings:S,plan:LS.get('plan',null),rot:LS.get('rot',{}),known:[...Known],log:LS.get('log',{}),readlog:LS.get('readlog',{}),quizlog:LS.get('quizlog',{}),build:BUILD,home:LS.get('homeFolder',''),srsDay:LS.get('srsDay',null),setAt:LS.get('setAt',0),foldersAt:LS.get('foldersAt',0),knownAt:LS.get('knownAt',0),
     gone:LS.get('gone',{}),goneIds:LS.get('goneIds',{}),
     folders:LS.get('folders',[]),books:mine.concat(waiting),vocab:await DB.all('vocab'),
     summaries:await loadSums(),
@@ -893,6 +894,7 @@ async function attachTo(book,data){if(!data)return;const gi=LS.get('goneIds',{})
   for(const r of data.ink||[])if(sameBook(book,r.book))await DB.put('ink',{id:book.id+':'+r.ch,strokes:r.strokes});}
 async function restoreBackup(data){
   if(!data||data.app!=='gyokan')throw new Error('行間のバックアップではありません');
+  if(syncApplying)LS.set('peerBuild',data.build||1);
   // removals first: a book, word, mark or note taken away elsewhere goes here too (unless it was added again since)
   const gone=LS.get('gone',{}),gi=LS.get('goneIds',{});for(const k in data.gone||{})gone[k]=Math.max(gone[k]||0,data.gone[k]);for(const k in data.goneIds||{})gi[k]=Math.max(gi[k]||0,data.goneIds[k]);LS.set('gone',gone);LS.set('goneIds',gi);
   let books=await DB.all('books');await stampEdits(books);
@@ -919,7 +921,8 @@ async function restoreBackup(data){
   if(data.log){const log=LS.get('log',{});for(const k in data.log)log[k]=Math.max(log[k]||0,data.log[k]);LS.set('log',log);}
   if(data.folders){const mine=LS.get('foldersAt',0),theirs=data.foldersAt||0;if(theirs>mine){LS.set('folders',data.folders);LS.set('foldersAt',theirs);}else if(!theirs&&!mine)LS.set('folders',[...new Set([...LS.get('folders',[]),...data.folders])]);
     const fl=LS.get('folders',[]),used=(await DB.all('books')).map(b=>b.folder).filter(f=>f&&!fl.includes(f));if(used.length)LS.set('folders',[...new Set(fl.concat(used))]);} // a folder that still holds a book is never dropped
-  if(data.settings&&(data.setAt||0)>=LS.get('setAt',0)){Object.assign(S,data.settings);saveSettings();applySettings();LS.set('setAt',data.setAt||0);}
+  if(data.settings&&((data.setAt||0)>=LS.get('setAt',0)||!LS.get('syncWhen',''))){const ph=S.phys;Object.assign(S,data.settings);if(ph&&typeof ph==='object'){Object.assign(ph,data.settings.phys||{});S.phys=ph;} // the paper mode keeps hold of this one object: fill it in, never swap it for another
+    saveSettings();applySettings();LS.set('setAt',data.setAt||0);try{if(typeof Phys==='object'&&Phys){Phys.apply();Phys.ui();}}catch(e){}if(!readerEl.hidden&&R.book&&!R.busy)setTimeout(()=>{try{relayout();}catch(e){}},80);}
   return {books:nb,pending:pending.length,vocab:(data.vocab||[]).length};
 }
 /* ---------- automatic sync: a record file in a private GitHub repo, and (further down) the books themselves ---------- */
@@ -1060,7 +1063,7 @@ function syncRow(){const c=syncCfg(),st=LS.get('syncState',null),hm=t=>{const d=
   const note='本・読書位置・単語帳・手書き・ノート・設定を、自分の非公開GitHubリポジトリに自動で保存し、ほかの端末と同じ状態にします。';
   const wait=LS.get('pending',[]).length,bk=BK.busy?`本を同期中（残り${BK.todo}冊）`:BK.err?`本の同期が止まっています：${BK.err}`:wait?`まだ届いていない本 ${wait}冊`:BK.at?`本もすべて同期済み（${BK.cloud}冊）`:'';
   if(c){const now=h('button',{class:'ghost',onclick:async()=>{now.textContent='同期中…';try{await syncNow();toast('同期しました');}catch(e){toast('同期できません：'+(e&&e.message||e),7000);}renderHome();}},'今すぐ同期');
-    return h('div',{class:'row'},h('span',null,'自動同期（GitHub）',h('small',null,note),h('small',null,st?(st.ok?`最終同期 ${hm(st.at)}　${c.repo}`:`同期できていません：${st.msg}`):'まだ同期していません'),bk?h('small',null,bk):null),
+    return h('div',{class:'row'},h('span',null,'自動同期（GitHub）',h('small',null,note),h('small',null,st?(st.ok?`最終同期 ${hm(st.at)}　${c.repo}`:`同期できていません：${st.msg}`):'まだ同期していません'),bk?h('small',null,bk):null,LS.get('peerBuild',BUILD)<BUILD?h('small',null,`最後に同期した記録は古い版（${LS.get('peerBuild',0)}）の端末のものです。その端末でアプリを閉じて開き直すと版 ${BUILD} になります。`):LS.get('peerBuild',BUILD)>BUILD?h('small',null,`この端末は古い版です（ほかの端末は版 ${LS.get('peerBuild',0)}）。アプリを閉じて開き直してください。`):null),
       h('div',{class:'step'},now,h('button',{class:'ghost',onclick:()=>{LS.set('sync',null);LS.set('syncSha',null);LS.set('syncWhen','');LS.set('syncState',null);renderHome();}},'解除')));}
   const repo=h('input',{type:'text',value:'jorddam/gyokan-sync','aria-label':'リポジトリ',autocapitalize:'off',autocomplete:'off'}),tok=h('input',{type:'password',placeholder:'github_pat_…','aria-label':'GitHubトークン',autocomplete:'off'});
   const save=h('button',{class:'ghost',onclick:async()=>{if(!repo.value.trim()||!tok.value.trim())return;LS.set('sync',{repo:repo.value.trim(),token:tok.value.trim()});save.textContent='確認中…';
@@ -1076,7 +1079,7 @@ function keyRow(){const has=!!LS.get('key',''),inp=h('input',{type:'password',pl
   return h('div',{class:'row'},h('span',null,'AI（Claude APIキー）',h('small',null,'自分で押したときだけ使います（クイズ、文の解説、今日の要約、手書きの読み取り）。押さないかぎり何も送りません。キーはこの端末にだけ保存し、バックアップには入れません。')),h('div',{class:'step'},...(has?[test,del]:[inp,save])));}
 function renderSettings(root){
   const out=h('output',null,String(S.pages)),bump=n=>{S.pages=clamp(S.pages+n,3,60);saveSettings();out.textContent=S.pages;};
-  root.append(h('div',{class:'vhead'},h('div',null,h('h2',null,'設定'))),h('div',{class:'set'},
+  root.append(h('div',{class:'vhead'},h('div',null,h('h2',null,'設定'),h('small',{style:'opacity:.6'},`版 ${BUILD}`))),h('div',{class:'set'},
     S.simple?null:h('div',{class:'row'},h('span',null,'一日のページ数',h('small',null,'1ページは600字。読書中の本に順番に割り振ります。月と年の目標もこの数から決まります。')),h('div',{class:'step'},h('button',{'aria-label':'減らす',onclick:()=>bump(-1)},'−'),out,h('button',{'aria-label':'増やす',onclick:()=>bump(1)},'＋'))),
     h('div',{class:'row'},h('span',null,'バックアップ',h('small',null,'読書位置・単語帳・設定を一つのファイルにします。本はEPUBから入れ直します。')),h('div',{class:'step'},h('button',{class:'ghost',onclick:exportBackup},'書き出す'),h('button',{class:'ghost',onclick:()=>$('#backupFile').click()},'読み込む'))),
     knownRow(),
@@ -1294,7 +1297,7 @@ function next(){if(S.scroll){const p=R.pages[0];if(p.e>=R.extent-2){if(R.ch<R.bo
 function prev(){if(S.scroll){const p=R.pages[0];if(p.s<=1){if(R.ch>0)loadChapter(R.ch-1,{end:true});}else scrollToC(p.s-R.B*.85);return;}
   if(R.page>0)show(R.page-1);else if(R.ch>0)loadChapter(R.ch-1,{end:true});}
 function gotoGlobal(g){const b=R.book;let ch=0;while(ch<b.chapters.length-1&&g>=R.before[ch+1])ch++;const off=g-R.before[ch];R.logG=null;if(ch===R.ch)goOff(off);else loadChapter(ch,{off});}
-async function openBook(id){
+async function openBook(id,at){
   const book=await DB.get('books',id),content=await DB.get('content',id);if(!book||!content){toast('本を開けませんでした');return;}
   $('#study').hidden=true;const plan=LS.get('plan',null);R.item=!S.simple&&plan&&plan.date===todayStr()?plan.items.find(x=>x.id===id)||null:null;$('#nudge').hidden=true;
   $('#notesBtn').hidden=!!S.simple;R.pend=null;R.ai=null;R.erase=false;R.vis=[];$('#aiInkRow').hidden=true;for(const x of document.querySelectorAll('[data-ink-v]'))x.setAttribute('aria-pressed',x.dataset.inkV==='draw');
@@ -1306,7 +1309,7 @@ async function openBook(id){
   for(const t of (book.toc.length?book.toc:book.chapters.map((c,i)=>({title:c.title||`第${i+1}部分`,ch:i,frag:''}))))list.append(h('li',null,h('button',{'data-ch':t.ch,onclick:()=>{closePanels();setUi(false);loadChapter(t.ch,t.frag?{frag:t.frag}:null);}},t.title)));
   for(const b of document.querySelectorAll('[data-dir-v]'))b.setAttribute('aria-pressed',(b.dataset.dirV==='v')===book.vertical);setFlowButtons();setFuriButtons();
   const tt=$('.toast');if(tt)tt.hidden=true;$('#home').hidden=true;readerEl.hidden=false;setUi(false);closePanels();
-  sizeInk();{const r=resumeAt(book);await loadChapter(r.ch,{off:r.off,hold:true});
+  sizeInk();{const r=at?{ch:at.ch,off:at.off,mark:false}:resumeAt(book);await loadChapter(r.ch,{off:r.off,hold:true});
     if(r.mark&&(book.pos.ch!==r.ch||book.pos.off!==r.off)){book.pos={ch:r.ch,off:r.off};book.progress=fracAt(book,r.ch,r.off);book.posAt=tick(book.posAt);DB.put('books',book).catch(()=>{});}}$('#aiInkRow').hidden=$('#aiRow').hidden=!aiKey();
 }
 async function nudge(plan){
@@ -2021,7 +2024,7 @@ var Phys=(()=>{
     {id:'washi',name:'和紙',dark:0,base:[241,238,228],ink:'#26221c',mott:.025,speck:.025,fib:460,fibc:[150,130,100],fa:.13,long:1},
     {id:'kosho',name:'古書',dark:0,base:[226,209,168],ink:'#3a2c18',mott:.06,speck:.045,fib:140,fibc:[110,70,30],fa:.1},
     {id:'joshitsu',name:'上質',dark:0,base:[244,240,231],ink:'#1e1e1c',mott:.015,speck:.02,fib:40,fibc:[100,100,100],fa:.05}];
-  const TS=512,IS=640,HS=2048,HM=4.2,HDN=['標準','布目','雲','擦れ','皺'],HDF=i=>`paper4k.${[1,6,7,8,9][i]}.bin`,
+  const TS=512,IS=640,HS=2048,HM=4.2,HDN=['標準','布目','雲','擦れ','皺'],HDF=i=>`paper4k.${[1,6,7,8,9][i]}.bin`,HDF2=i=>`paper2k.${[1,6,7,8,9][i]}.bin`,
     BLEED=[[.3,.9,.2],[.5,1.4,.32],[.45,1.2,.28],[.28,.8,.16],[.4,1.05,.24]], // how far ink creeps on each sheet: edge spread, feather, feather strength
    mod=(a,n)=>((a%n)+n)%n;
   const rng=s=>{let a=s>>>0;return()=>{a=(a+0x6D2B79F5)|0;let t=Math.imul(a^(a>>>15),1|a);t=(t+Math.imul(t^(t>>>7),61|t))^t;return((t^(t>>>14))>>>0)/4294967296;};};
@@ -2099,7 +2102,15 @@ var Phys=(()=>{
   // five sheets, each a different make of paper at the same strength; a book is given one by lot and keeps it (or the one chosen for it)
   const hdUrls=[],hdStates=[];let hdOn=false,hdX=0,hdY=0;
   const sheetOf=b=>{const n=b&&b.sheet;return n>=1&&n<=HDN.length?n-1:(bookSeed(b)>>>7)%HDN.length;};
-  function hdLoad(i){if(hdStates[i]||!P.hd)return;hdStates[i]=1;fetch(HDF(i)).then(r=>{if(!r.ok)throw 0;return r.blob();}).then(b=>{hdUrls[i]=URL.createObjectURL(new Blob([b],{type:'image/jpeg'}));hdStates[i]=2;if(active)apply();}).catch(()=>{hdStates[i]=0;});}
+  // The full sheet is 4096 px square (about 67 MB once unpacked). A small tablet may not be able to hold or draw that, and then shows nothing at all, so:
+  // small screens are given the 2048 px copy, and on any device a sheet that will not actually draw falls back (4K -> 2K -> the paper made on the device).
+  const hdRes=[];const hdSmall=Math.min(screen.width||9999,screen.height||9999)<800;
+  const hdTry=(file,size)=>fetch(file).then(r=>{if(!r.ok)throw 0;return r.blob();}).then(b=>new Promise((res,rej)=>{const u=URL.createObjectURL(new Blob([b],{type:'image/jpeg'})),im=new Image();
+    im.onload=()=>{try{const c=cv(24,24),x=c.getContext('2d');x.drawImage(im,0,0,24,24);const d=x.getImageData(0,0,24,24).data;let sum=0;for(let k=0;k<d.length;k+=4)sum+=d[k];if(im.naturalWidth<size*.9||sum<24)throw 0;res(u);}catch(e){URL.revokeObjectURL(u);rej(e);}}; // drawn small and looked at: a picture that loaded but cannot be painted comes out empty
+    im.onerror=()=>{URL.revokeObjectURL(u);rej(0);};im.src=u;}));
+  function hdLoad(i){if(hdStates[i]||!P.hd)return;hdStates[i]=1;
+    (hdSmall?Promise.reject(0):hdTry(HDF(i),4096).then(u=>{hdRes[i]='4K';return u;})).catch(()=>hdTry(HDF2(i),2048).then(u=>{hdRes[i]='2K';return u;}))
+      .then(u=>{hdUrls[i]=u;hdStates[i]=2;if(active){apply();ui();}}).catch(()=>{hdStates[i]=3;hdRes[i]='';if(active)ui();});}
   function paper(){const si=sheetOf(R.book);hdLoad(si);const hd=!!(P.hd&&hdStates[si]===2&&!(P.photo&&photo)),v=isV(),d=isDark(),hdUrl=hdUrls[si];
     const key=[stock.id,seed,P.photo&&photo?'p'+photoV:'',window.devicePixelRatio||1,hd,v,si].join('|');if(key===texKey)return;texKey=key;clearTimeout(texT);
     inkv.style.setProperty('--ph-ink',`url(${makeInk(base,seed)})`);
@@ -2232,7 +2243,8 @@ var Phys=(()=>{
       im.onload=async()=>{const s=Math.min(1,768/Math.max(im.width,im.height)),c=cv(im.width*s,im.height*s);c.getContext('2d').drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);const url=c.toDataURL('image/jpeg',.86);await DB.put('kv',{id:'paperImg',url});photoP=null;photo=null;await loadPhoto();photoV++;P.photo=true;saveSettings();apply();ui();toast('この写真を紙の質感に使います');};im.onerror=()=>toast('画像を読み込めませんでした');im.src=u;}});
     m.append(box,pick,h('div',{class:'pr'},h('span',null,'紙の写真'),h('button',{class:'ghost',onclick:()=>pick.click()},'写真を選ぶ')),
       h('div',{class:'pr'},h('span',null,`紙の音の大きさ ${Math.round(P.vol*10)}`),h('div',{class:'seg'},h('button',{'aria-label':'音を小さく',onclick:()=>{P.vol=clamp(Math.round(P.vol*10-1)/10,0,1);saveSettings();ui();}},'小'),h('button',{'aria-label':'音を大きく',onclick:()=>{P.vol=clamp(Math.round(P.vol*10+1)/10,0,1);saveSettings();ui();if(wake())flip(true);}},'大'))),
-      h('p',{class:'note'},'紙の種類は本ごとに決まり、同じ本はいつも同じ紙です。効果は一つずつ試せます。'));}
+      h('p',{class:'note'},'紙の種類は本ごとに決まり、同じ本はいつも同じ紙です。効果は一つずつ試せます。'),
+      h('p',{class:'note',id:'physRep'},'この端末の状態　'+report()));}
   for(const b of document.querySelectorAll('[data-ph]'))b.addEventListener('click',()=>{const v=b.dataset.ph;P.on=v!=='off';if(P.on)P.paper=v;saveSettings();apply();ui();if(P.on){wake();tilt();}});
 
   viewport.addEventListener('scroll',()=>{if(!active)return;req();if(S.scroll&&P.sound)rustle(winC0());},{passive:true});
@@ -2244,7 +2256,8 @@ var Phys=(()=>{
   try{new ResizeObserver(()=>{if(active)req();}).observe(flow);}catch(e){}
   document.addEventListener('visibilitychange',()=>{if(document.hidden)hush();});
   ui();
-  return {apply,ui,sync,tooth,pencil:()=>active&&P.pencil?(isDark()?'rgba(228,224,214,.92)':'rgba(54,54,60,.92)'):'',state:()=>({sheet:R.book?sheetOf(R.book):null,active,stock:stock&&stock.id,base,seed,P,driven:!!tl,tlBad,pieces:LAY.map(l=>l.map.size)})};
+  function report(){const b=R.book,si=b?sheetOf(b):0;return !P.on?'オフ':!active?'本を開くと表示されます':`紙：${P.hd?(hdStates[si]===2?hdRes[si]:hdStates[si]===3?'簡易（高精細を読み込めませんでした）':'読み込み中'):'簡易'}・${S.scroll?(tl?'スクロール連動':'スクロール追従'):'ページ'}・${Math.min(screen.width,screen.height)}×${Math.max(screen.width,screen.height)}`;}
+  return {apply,ui,sync,tooth,report,pencil:()=>active&&P.pencil?(isDark()?'rgba(228,224,214,.92)':'rgba(54,54,60,.92)'):'',state:()=>({sheet:R.book?sheetOf(R.book):null,active,stock:stock&&stock.id,base,seed,P,driven:!!tl,tlBad,pieces:LAY.map(l=>l.map.size)})};
 })();
 /* ===== END PHYSICAL ===== */
 
