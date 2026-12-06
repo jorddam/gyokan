@@ -511,6 +511,7 @@ const todayStr=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.get
 // a book's position as one number: characters from the start of the book
 const bookG=b=>{let g=0;for(let i=0;i<b.pos.ch&&i<b.chapters.length;i++)g+=b.chapters[i].chars;return g+(b.pos.off||0);};
 const sameBook=(a,b)=>a.title===b.title&&(a.author||'')===(b.author||'')&&a.total===b.total;
+let peerBuild=99,needPush=false;
 const tick=prev=>Math.max(Date.now(),(+prev||0)+1);
 const sigStr=b=>`${b.title}\u0001${b.author||''}\u0001${b.total}`;
 // what travels with a book besides its text: where you are, and how it is kept and shown
@@ -519,7 +520,13 @@ const metaStr=b=>JSON.stringify(META.map(k=>b[k]||null));
 // bring a book's record up to what another device saved. Place follows whichever device read it last; shelf and paper settings follow whichever changed them last.
 function applyMeta(b,p,fresh){
   const at=x=>x.posAt!=null?x.posAt:(x.opened||0);
-  if(fresh||at(p)>at(b)){if(p.pos)b.pos=p.pos;b.progress=p.progress||0;b.status=p.status||b.status||'reading';if(p.posAt)b.posAt=p.posAt;else delete b.posAt;}
+  // Versions before 53 moved a book to just after its last 「読んだ」 mark every time it was opened, and dated that as a new place.
+  // If this device has read on since that mark, such a place is not real reading: keep the place here, and date it later so the other device takes it back.
+  let snap=false;if(!fresh&&peerBuild<53&&p.pos&&b.pos&&at(p)>at(b)){const m=lastMark({read:mergeRead(b.read,p.read,mergeUn(b.unread,p.unread))});
+    if(m){const len=b.chapters[m.ch]?b.chapters[m.ch].chars:0,r=len&&m.off>=len-1&&m.ch<b.chapters.length-1?{ch:m.ch+1,off:0}:{ch:m.ch,off:m.off};
+      snap=p.pos.ch===r.ch&&p.pos.off===r.off&&at(b)>m.t&&(b.pos.ch!==r.ch||b.pos.off!==r.off)&&(b.pos.ch>r.ch||(b.pos.ch===r.ch&&b.pos.off>r.off));}
+    if(snap){b.posAt=tick(Math.max(at(b),at(p)));needPush=true;slog(`古い版の端末が「${b.title}」を最後の印の所に戻していたため、この端末の位置を保ちました`);plog(`同期：古い版の端末が「${b.title.slice(0,14)}」を印の所に戻していたが、この端末の位置を保った`);}}
+  if(!snap&&(fresh||at(p)>at(b))){if(p.pos)b.pos=p.pos;b.progress=p.progress||0;b.status=p.status||b.status||'reading';if(p.posAt)b.posAt=p.posAt;else delete b.posAt;}
   b.opened=Math.max(b.opened||0,p.opened||0);
   if(p.unread||b.unread)b.unread=mergeUn(b.unread,p.unread);if(p.read||b.read){b.read=mergeRead(b.read,p.read,b.unread);if(!Object.keys(b.read).length)delete b.read;}if(p.people&&!b.people)b.people=p.people;if(p.pkg&&!b.pkg)b.pkg=p.pkg;
   if(fresh||(p.edited||0)>(b.edited||0)){for(const k of META)if(k==='fav')b.fav=!!p.fav;else if(p[k])b[k]=p[k];else delete b[k];if(p.edited)b.edited=p.edited;if(p.status&&(p.edited||0)>(b.opened||0))b.status=p.status;}
@@ -657,7 +664,9 @@ async function importEpub(file){
 }
 
 /* ---------- home: today, shelf, vocab, settings ---------- */
-const BUILD=55;
+const BUILD=56;
+function plog(msg){try{const a=LS.get('posLog',[]),d=new Date();a.push(`${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')}:${String(d.getSeconds()).padStart(2,'0')} ${msg}`);LS.set('posLog',a.slice(-80));}catch(e){}}
+const pc1=x=>(x*100).toFixed(1)+'%';
 function slog(msg){try{const a=LS.get('syncLog',[]),d=new Date();a.push(`${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')} ${msg}`);LS.set('syncLog',a.slice(-90));}catch(e){}} // shown in settings and sent with the sync record, so devices on different versions can be told apart
 let toastT;function toast(msg,ms=2600,act){let t=$('.toast');if(!t){t=h('div',{class:'toast',role:'status'});document.body.append(t);}t.textContent=msg;if(act)t.append(h('button',{style:'margin-left:12px;padding:4px 12px;border-radius:999px;border:1px solid currentColor;background:none;color:inherit;font:inherit',onclick:()=>{t.hidden=true;act.fn();}},act.label));t.hidden=false;clearTimeout(toastT);if(ms)toastT=setTimeout(()=>{t.hidden=true;},ms);}
 async function addFiles(files){files=[...files].filter(f=>/\.epub$/i.test(f.name)||f.type==='application/epub+zip');if(!files.length){toast('EPUBファイルを選んでください');return;}
@@ -915,6 +924,7 @@ async function attachTo(book,data){if(!data)return;const gi=LS.get('goneIds',{})
 async function restoreBackup(data){
   if(!data||data.app!=='gyokan')throw new Error('行間のバックアップではありません');
   if(syncApplying)LS.set('peerBuild',data.build||1);
+  peerBuild=data.build||1;
   try{const ix={};for(const p of data.books||[])if(p.pkg&&p.pkg.key)ix[p.pkg.key]=[p.pkg.parts||1,p.pkg.bytes||0];const old=await DB.get('kv','pkgIndex');await DB.put('kv',{id:'pkgIndex',map:Object.assign({},old&&old.map,ix)});}catch(e){}
   // removals first: a book, word, mark or note taken away elsewhere goes here too (unless it was added again since)
   const gone=LS.get('gone',{}),gi=LS.get('goneIds',{});for(const k in data.gone||{})gone[k]=Math.max(gone[k]||0,data.gone[k]);for(const k in data.goneIds||{})gi[k]=Math.max(gi[k]||0,data.goneIds[k]);LS.set('gone',gone);LS.set('goneIds',gi);
@@ -925,6 +935,7 @@ async function restoreBackup(data){
   const live=R.book&&!readerEl.hidden?R.book:null;let moved=false;
   for(const p of data.books||[]){if(gone[sigStr(p)]>(p.added||0))continue;let b=books.find(x=>sameBook(x,p));if(b){if(live&&live.id===b.id){b=live;const was=JSON.stringify(resumeAt(b));applyMeta(b,p);moved=JSON.stringify(resumeAt(b))!==was;}else applyMeta(b,p);snap[sigStr(b)]=metaStr(b);await DB.put('books',b);nb++;}else pending.push(p);}
   if(moved&&live===R.book){const r=resumeAt(live),go=()=>loadChapter(r.ch,{off:r.off,hold:true}).catch(()=>{});
+    plog(`同期：ほかの端末の位置 ${pc1(fracAt(live,r.ch,r.off))} が新しい（${R.anchor?'自動で移動':'移動は提案のみ'}）`);
     if(R.anchor)go().then(()=>toast('ほかの端末で読んだ続きに移動しました',4200));
     else{R.anchor={ch:R.ch,page:R.page,c:R.pages[0]?R.pages[0].s:0};toast(`ほかの端末の続きは ${Math.round(fracAt(live,r.ch,r.off)*100)}% の所です`,15000,{label:'そこへ移動',fn:go});}} // pages were turned here since opening: the page is never pulled away unasked
   for(const p of LS.get('pending',[]))if(!pending.some(x=>sameBook(x,p))&&!books.some(x=>sameBook(x,p))&&!(gone[sigStr(p)]>(p.added||0)))pending.push(p); // still waiting from an earlier sync
@@ -960,7 +971,7 @@ async function syncPush(){if(!syncCfg()||syncBusy)return;syncBusy=true;clearTime
     const put=()=>gh({method:'PUT',body:JSON.stringify(Object.assign({message:'sync '+data.when,content:b64(JSON.stringify(data))},sha?{sha}:{}))});
     let r=await put();
     if(r.status===409||r.status===422){const m=await gh();sha=m.ok?(await m.json()).sha:null;
-      try{const o=await gh({headers:{'Accept':'application/vnd.github.raw+json'}});if(o.ok){const theirs=JSON.parse(await o.text());if(theirs.when&&theirs.app==='gyokan'){saveNow();syncApplying=true;try{await restoreBackup(theirs);}finally{syncApplying=false;}data=await makeBackup();}}}catch(e){}
+      try{const o=await gh({headers:{'Accept':'application/vnd.github.raw+json'}});if(o.ok){const theirs=JSON.parse(await o.text());if(theirs.when&&theirs.app==='gyokan'){saveNow();syncApplying=true;try{await restoreBackup(theirs);}finally{syncApplying=false;}needPush=false;data=await makeBackup();}}}catch(e){}
       r=await put();}
     if(!r.ok)throw new Error(r.status===401||r.status===403?'トークンが無効か、権限が足りません':r.status===404?'リポジトリが見つかりません':'GitHub '+r.status);
     LS.set('syncSha',(await r.json()).content.sha);LS.set('syncWhen',data.when);LS.set('syncState',{ok:true,at:Date.now()});syncDirty=false;try{localStorage.removeItem('gyokan.dirty');}catch(e){}slog('記録を送信');
@@ -973,6 +984,8 @@ async function syncPull(){if(!syncCfg())return false;
     const r=await gh({headers:{'Accept':'application/vnd.github.raw+json'}});if(!r.ok)throw new Error('GitHub '+r.status);
     const data=JSON.parse(await r.text());if(!data.when||data.app!=='gyokan')return false; // judged by whether the file changed, not by the other device's clock
     saveNow();syncApplying=true;try{await restoreBackup(data);}finally{syncApplying=false;}
+    if(needPush){needPush=false;markDirty();}
+    if((data.build||1)<BUILD&&!warnedOld){warnedOld=true;if(readerEl.hidden)toast(`ほかの端末が古い版（${data.build||'50未満'}）のままです。その端末でアプリを完全に終了して開き直してください。`,9000);}
     LS.set('syncSha',sha);LS.set('syncWhen',data.when);slog(`記録を受信（相手は版${data.build||'50未満'}・本${(data.books||[]).length}冊・受信待ち${LS.get('pending',[]).length}）`);LS.set('syncState',{ok:true,at:Date.now()});return true;
   }catch(e){syncFail(e);throw e;}}
 /* ---------- genre folders: a title → folder list kept beside the sync file (made from the media library sheet) ---------- */
@@ -1016,7 +1029,7 @@ async function sortByGenre(){let m;toast('ジャンルの一覧を読み込ん�
   draw();document.body.append(box);}
 // redraw the shelf after a background sync, but never while something is being typed there (redrawing would take the keyboard away): wait until typing is done
 let homeT=null;function homeRefresh(){clearTimeout(homeT);if(!readerEl.hidden)return;const el=document.activeElement;if(el&&/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)&&el.type!=='file'){homeT=setTimeout(homeRefresh,1500);return;}renderHome().catch(()=>{});}
-let syncRun=null,syncLast=0;
+let syncRun=null,syncLast=0,warnedOld=false;
 function syncNow(quiet){if(syncRun)return syncRun;syncLast=Date.now();return syncRun=(async()=>{try{const got=await syncPull();if(!quiet||syncDirty||!LS.get('syncWhen',''))await syncPush();bookSync();return got;}finally{syncRun=null;}})();}
 // quiet check: used when the app comes back to the front and on a timer; shows the shelf again if something arrived
 function syncQuiet(){if(!syncCfg()||navigator.onLine===false||document.hidden)return;syncNow(true).then(got=>{if(got)homeRefresh();}).catch(()=>{});}
@@ -1119,7 +1132,7 @@ function renderSettings(root){
       return h('div',{class:'row'},h('span',null,'読書中は画面を暗くしない',h('small',null,'本を開いている間、画面が暗くなったりロックされたりしないようにします。15分さわらないと解除されます。「強め」は、通常の方法が断られたとき（省電力モードなど）に無音の小さな動画を流して画面を保ちます。ほかのアプリの音楽が止まることがあります。'),h('small',null,'この端末：'+Wake.report())),h('div',{class:'step'},mk('on',true,'オン'),mk('video','video','強め'),mk('off',false,'オフ')));})(),
     syncRow(),
     (()=>{const mk=(v,t)=>h('button',{class:'ghost','aria-pressed':String((S.resume==='mark'?'mark':'page')===v),onclick:()=>{S.resume=v;saveSettings();renderHome();}},t);
-      return h('div',{class:'row'},h('span',null,'本を開く場所',h('small',null,'「読んでいた所」は、最後に読んでいた場所（その後に「読んだ」印を押していれば、その印のすぐ後）から始めます。「読んだの続き」は、いつも最後の印のすぐ後から始めます。')),h('div',{class:'step'},mk('page','読んでいた所'),mk('mark','「読んだ」の続き')));})(),
+      return h('div',{class:'row'},h('span',null,'本を開く場所',h('small',null,'「読んでいた所」は、最後に読んでいた場所（その後に「読んだ」印を押していれば、その印のすぐ後）から始めます。「読んだの続き」は、いつも最後の印のすぐ後から始めます。'),h('details',{style:'margin-top:6px'},h('summary',{style:'font-size:.8rem;opacity:.7'},'位置の記録を見る'),h('pre',{style:'font:inherit;font-size:.72rem;line-height:1.5;white-space:pre-wrap;opacity:.8;max-height:40vh;overflow:auto;user-select:text;-webkit-user-select:text'},LS.get('posLog',[]).slice().reverse().join('\n')||'まだ記録はありません'))),h('div',{class:'step'},mk('page','読んでいた所'),mk('mark','「読んだ」の続き')));})(),
     h('div',{class:'row'},h('span',null,'読書の記録',h('small',null,S.simple?'本文の「読んだ」を押した分の合計です。':'本文の「読んだ」を押した分の合計です。ページの目標もこの数で進みます。')),h('div',{class:'step'},h('button',{class:'ghost',onclick:showStats},'見る'))),
     S.simple?null:keyRow(),
     h('div',{class:'row'},h('span',null,'文字・組み方・手書き',h('small',null,'本を開き、上の余白を押して「表示」から変えられます。')))));
@@ -1209,7 +1222,7 @@ function show(k,save=true){
 function currentOff(){return pageOffset(R.page);}
 function hud(){
   const b=R.book,off=currentOff(),g=R.before[R.ch]+off,last=atBookEnd();
-  if(S.scroll){if(R.logG!=null&&g>R.logG&&g-R.logG<6000)addLog(g-R.logG);if(R.logG==null||g>R.logG)R.logG=g;}
+  if(S.scroll&&!R.frozen){if(R.logG!=null&&g>R.logG&&g-R.logG<6000)addLog(g-R.logG);if(R.logG==null||g>R.logG)R.logG=g;}
   if(R.pend!=null){const dl=g-R.pend;R.pend=null;if(dl>0&&dl<6000)addLog(dl);}
   const frac=last?1:(b.total?g/b.total:0);R.frac=frac;R.g=g;
   let title='';for(let i=R.ch;i>=0&&!title;i--)title=b.chapters[i].title;
@@ -1223,12 +1236,12 @@ function hud(){
   const sc=$('#scrub');sc.max=b.total;sc.value=g;sc.style.direction=isV()?'rtl':'ltr';
 }
 let saveT;function saveSoon(){clearTimeout(saveT);saveT=setTimeout(saveNow,350);}
-function saveNow(){clearTimeout(saveT);const b=R.book;if(!b||readerEl.hidden||R.busy)return;const off=currentOff(),a=R.anchor,still=a&&a.ch===R.ch&&R.pages[0]&&(S.scroll?Math.abs(R.pages[0].s-a.c)<4:R.page===a.page);
+function saveNow(){clearTimeout(saveT);const b=R.book;if(!b||readerEl.hidden||R.busy||R.frozen)return;const off=currentOff(),a=R.anchor,still=a&&a.ch===R.ch&&R.pages[0]&&(S.scroll?Math.abs(R.pages[0].s-a.c)<4:R.page===a.page);
   if(still){b.opened=Date.now();DB.put('books',b).catch(()=>{});return;} // still on the page it was opened at (or marked on): the saved place stands as it is
   R.anchor=null;if(!b.pos||b.pos.ch!==R.ch||b.pos.off!==off)b.posAt=tick(b.posAt);b.pos={ch:R.ch,off};b.progress=R.frac||0;b.opened=Date.now();if(b.progress>=1)b.status='done';else if(b.status==='done'||b.status==='queue'||!b.status)b.status='reading';
   remember(b);const ex=R.text.slice(off,off+260).trim();if(ex.length>40)b.excerpt=ex;DB.put('books',b).catch(()=>{});}
 async function loadChapter(ch,target){
-  if(R.busy)return;R.busy=true;
+  if(R.busy)return;R.busy=true;awayEnd();
   try{R.ch=clamp(ch,0,R.book.chapters.length-1);R.ink=null;R.furiDone=false;for(const u of R.urls)URL.revokeObjectURL(u);R.urls=[];
     flow.style.visibility='hidden';flow.innerHTML=R.content.chapters[R.ch]||'';R.ruby=Object.assign(rubyMap(R.content.chapters[R.ch]),R.ruby||{});placeReadMarks();await placeHighlights();
     await Promise.all([...flow.querySelectorAll('img')].map(im=>{const r=R.content.res[im.dataset.res];if(!r){im.remove();return null;}const u=URL.createObjectURL(new Blob([r.buf],{type:r.type}));R.urls.push(u);im.src=u;return Promise.race([im.decode().catch(()=>{}),new Promise(z=>setTimeout(z,3000))]);}));
@@ -1236,18 +1249,22 @@ async function loadChapter(ch,target){
     if(S.scroll){R.logG=null;let c=0;if(target){if(target.end)c=Math.max(0,R.extent-R.B*.7);else if(fragC!=null)c=fragC;else if(target.off){const x=centerAt(target.off);c=x==null?0:x-R.L/2;}}
       flow.style.visibility='';scrollToC(c);}
     else{let k=0;if(target){if(target.end)k=R.pages.length-1;else if(fragC!=null)k=pageOfCoord(fragC+2);else if(target.off)k=pageOfOffset(target.off);}
-      show(k);flow.style.visibility='';}
-    indexChapter();loadInk();
+      show(k);flow.style.visibility='';R.keep=target&&target.off?{ch:R.ch,off:target.off,at:currentOff()}:null;}
     R.anchor=target&&target.hold?{ch:R.ch,page:R.page,c:R.pages[0]?R.pages[0].s:0}:null;
+    indexChapter();loadInk();
   }finally{R.busy=false;}
 }
 // several adjustments in a row keep the place they started from (each one alone would slip back to the start of its page)
-function relayout(){if(readerEl.hidden||!R.book||R.busy)return;if(S.scroll){holdPlace(()=>{geometry();measure();});return;}
-  const k=R.keep,now=currentOff(),off=k&&k.ch===R.ch&&k.at===now?k.off:now;geometry();measure();goOff(off);R.keep={ch:R.ch,off,at:currentOff()};}
+function relayout(){if(readerEl.hidden||!R.book||R.busy)return;if(document.hidden&&R.away){R.relayLater=true;return;} // redrawn by the system while away: laid out once on return instead
+  if(R.away){geometry();measure();awayFix();return;}holdPlace(()=>{geometry();measure();});}
 // lay the text out again without moving it: in scroll mode the first character in view stays exactly where it was on screen
 // (going by character alone would snap the text to the start of a line)
-function markPlace(){const g=currentOff();if(!S.scroll)return ()=>goOff(g);const c0=g<=0?null:centerAt(g),d=c0==null?null:c0-winC0(),w0=winC0();
-  return ()=>{const c1=d==null?null:centerAt(g);if(c1!=null)scrollToC(c1-d);else if(g<=0)scrollToC(w0);else goOff(g);};}
+const anchored=()=>{const a=R.anchor;return !!(a&&a.ch===R.ch&&R.pages[0]&&(S.scroll?Math.abs(R.pages[0].s-a.c)<4:R.page===a.page));};
+const reanchor=held=>{R.anchor=held?{ch:R.ch,page:R.page,c:R.pages[0]?R.pages[0].s:0}:null;};
+function markPlace(){const g=currentOff(),held=anchored();
+  if(!S.scroll){const k=R.keep,off=k&&k.ch===R.ch&&k.at===g?k.off:g;return ()=>{goOff(off);R.keep={ch:R.ch,off,at:currentOff()};reanchor(held);};} // the offset first aimed at, not the start of its page
+  const c0=g<=0?null:centerAt(g),d=c0==null?null:c0-winC0(),w0=winC0();
+  return ()=>{const c1=d==null?null:centerAt(g);if(c1!=null)scrollToC(c1-d);else if(g<=0)scrollToC(w0);else goOff(g);reanchor(held);};}
 function holdPlace(fn){const back=markPlace();fn();back();}
 // highlights: every saved sentence (書き抜き) is tinted in the text. The tint is a span around the words, so it moves with them.
 function markHi(s,e,id){const w=document.createTreeWalker(flow,NodeFilter.SHOW_TEXT|NodeFilter.SHOW_ELEMENT,{acceptNode:n=>n.nodeType===1?(n.localName==='rt'?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_SKIP):NodeFilter.FILTER_ACCEPT});
@@ -1340,7 +1357,7 @@ async function openBook(id,at){
   const book=await DB.get('books',id),content=await DB.get('content',id);if(!book||!content){toast('本を開けませんでした');return;}
   $('#study').hidden=true;const plan=LS.get('plan',null);R.item=!S.simple&&plan&&plan.date===todayStr()?plan.items.find(x=>x.id===id)||null:null;$('#nudge').hidden=true;
   $('#notesBtn').hidden=!!S.simple;R.pend=null;R.ai=null;R.erase=false;R.vis=[];$('#aiInkRow').hidden=true;for(const x of document.querySelectorAll('[data-ink-v]'))x.setAttribute('aria-pressed',x.dataset.inkV==='draw');
-  if(!at&&recall(book))DB.put('books',book).catch(()=>{});
+  let why='保存されていた位置';if(!at&&recall(book)){why='この端末の控え（保存より新しい）';DB.put('books',book).catch(()=>{});}
   R.book=book;R.content=content;R.ruby={};R.nameSet=null;R.before=[];LS.set('openId',id);
   // readings the book gives anywhere (names get furigana once, on first appearance): gathered quietly, earliest chapter first
   (async()=>{const m={};for(let i=0;i<content.chapters.length;i++){if(R.book!==book)return;const x=rubyMap(content.chapters[i]);for(const k in x)if(!m[k])m[k]=x[k];if(i%4===3)await new Promise(r=>setTimeout(r,30));}if(R.book===book)R.ruby=Object.assign(m,{});})();let acc=0;for(const c of book.chapters){R.before.push(acc);acc+=c.chars;}
@@ -1349,7 +1366,7 @@ async function openBook(id,at){
   for(const t of (book.toc.length?book.toc:book.chapters.map((c,i)=>({title:c.title||`第${i+1}部分`,ch:i,frag:''}))))list.append(h('li',null,h('button',{'data-ch':t.ch,onclick:()=>{closePanels();setUi(false);loadChapter(t.ch,t.frag?{frag:t.frag}:null);}},t.title)));
   for(const b of document.querySelectorAll('[data-dir-v]'))b.setAttribute('aria-pressed',(b.dataset.dirV==='v')===book.vertical);setFlowButtons();setFuriButtons();
   const tt=$('.toast');if(tt)tt.hidden=true;$('#home').hidden=true;readerEl.hidden=false;setUi(false);closePanels();
-  sizeInk();{const r=at?{ch:at.ch,off:at.off,mark:false}:resumeAt(book);await loadChapter(r.ch,{off:r.off,hold:true});
+  sizeInk();{const r=at?{ch:at.ch,off:at.off,mark:false}:resumeAt(book);plog(`開く「${book.title.slice(0,14)}」${pc1(fracAt(book,r.ch,r.off))}（${at?'指定の場所':r.mark?'最後の「読んだ」印の後':why}・版${BUILD}）`);await loadChapter(r.ch,{off:r.off,hold:true});
     if(r.mark&&(book.pos.ch!==r.ch||book.pos.off!==r.off)){book.pos={ch:r.ch,off:r.off};book.progress=fracAt(book,r.ch,r.off);book.posAt=tick(book.posAt);DB.put('books',book).catch(()=>{});}}$('#aiInkRow').hidden=$('#aiRow').hidden=!aiKey();
 }
 async function nudge(plan){
@@ -1358,7 +1375,7 @@ async function nudge(plan){
   else el.append(h('span',null,'今日の読書はこのページで完了です'),h('button',{onclick:closeBook},'閉じる'));
   el.hidden=false;
 }
-function closeBook(){closeDict();$('#nudge').hidden=true;saveNow();LS.set('openId','');if(syncDirty)syncPush().catch(()=>{});
+function closeBook(){closeDict();$('#nudge').hidden=true;saveNow();if(R.book)plog(`閉じる ${pc1(R.book.progress||0)}`);LS.set('openId','');if(syncDirty)syncPush().catch(()=>{});
   readerEl.hidden=true;$('#home').hidden=false;flow.textContent='';for(const u of R.urls)URL.revokeObjectURL(u);R.urls=[];R.book=null;R.ink=null;R.ai=null;ictx.clearRect(0,0,innerWidth,innerHeight);renderHome();
 }
 function setUi(on){readerEl.classList.toggle('ui',on);}
@@ -1447,7 +1464,27 @@ $('#scrub').addEventListener('change',e=>gotoGlobal(+e.target.value));
 $('#scrub').addEventListener('input',e=>{const b=R.book,g=+e.target.value;$('#siLeft').textContent=`${Math.round(g/b.total*100)}%`;});
 // only a real change of size lays the page out again: iPadOS also fires resize when its own menus and sheets come and go
 let rzT,rzW=innerWidth,rzH=innerHeight;addEventListener('resize',()=>{clearTimeout(rzT);rzT=setTimeout(()=>{if(innerWidth===rzW&&innerHeight===rzH)return;rzW=innerWidth;rzH=innerHeight;sizeInk();relayout();},160);});
-addEventListener('pagehide',saveNow);document.addEventListener('visibilitychange',()=>{if(document.hidden){saveNow();if(syncDirty&&syncCfg())syncPush().catch(()=>{});}});
+addEventListener('pagehide',saveNow);
+/* Leaving the app and coming back must show, and keep saved, exactly the spot that was left.
+   While the app is away the system can redraw it at another size (its app-switcher picture) or hand the page back scrolled somewhere else. None of that is reading.
+   So: the place is saved and noted the moment the app is put away; from then until shortly after it returns nothing may overwrite the saved place,
+   and on return the page is put back on the noted spot (again a little later, in case the system moves it late). The first touch ends this at once. */
+let awayT=[];
+function syncWindowSafe(){if(S.scroll){syncWindow();}const off=currentOff(),g=R.before[R.ch]+off;R.frac=R.book&&R.book.total?g/R.book.total:0;}
+function awayEnd(){for(const t of awayT)clearTimeout(t);awayT=[];R.away=null;R.frozen=false;}
+function awayFix(){const a=R.away;if(!a||!R.book||readerEl.hidden||R.busy||R.ch!==a.ch||!R.pages[0])return;
+  if(S.scroll){const c1=a.g<=0?0:centerAt(a.g),want=c1==null?null:Math.max(0,a.g<=0?a.w0:c1-a.d);if(want!=null&&Math.abs(winC0()-want)>2){plog(`画面が動かされていたので元の場所に戻しました（${Math.round(winC0()-want)}px）`);scrollToC(want);syncWindow();hud();}}
+  else if(R.page!==pageOfOffset(a.g)){plog('ページが変わっていたので元のページに戻しました');show(pageOfOffset(a.g),false);}
+  if(a.held)R.anchor={ch:R.ch,page:R.page,c:R.pages[0].s};}
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){awayEnd();saveNow();if(syncDirty&&syncCfg())syncPush().catch(()=>{});
+    if(R.book&&!readerEl.hidden&&!R.busy&&R.pages[0]){const k=R.keep,now=currentOff(),g=!S.scroll&&k&&k.ch===R.ch&&k.at===now?k.off:now,c0=g<=0?null:centerAt(g);R.away={ch:R.ch,g,d:c0==null?0:c0-winC0(),w0:winC0(),held:anchored(),f0:R.frac||0,sz:innerWidth+'×'+innerHeight};R.frozen=true;R.logG=null;plog(`アプリを離れる ${pc1(R.frac||0)}`);}
+    return;}
+  if(!R.away){R.frozen=false;return;}
+  {const a=R.away;let f=R.frac||0;try{syncWindowSafe();f=R.frac||0;}catch(e){}plog(`アプリに戻る 離れた時${pc1(a.f0)}・戻った時${pc1(f)}${R.relayLater?'・離れている間に画面の大きさが変わった':''}${a.sz!==innerWidth+'×'+innerHeight?'・大きさ'+a.sz+'→'+innerWidth+'×'+innerHeight:''}`);}
+  if(R.relayLater){R.relayLater=false;try{sizeInk();geometry();measure();}catch(e){}}
+  awayFix();awayT=[90,400,1200].map(ms=>setTimeout(awayFix,ms));awayT.push(setTimeout(()=>{awayFix();awayEnd();},1600));});
+for(const ev of ['pointerdown','touchstart','wheel','keydown'])addEventListener(ev,()=>{if(R.away||R.frozen)awayEnd();},{passive:true,capture:true});
 
 /* ---------- handwriting: each stroke is tied to a character and stored in font-size units,
    so it follows the text when the page breaks or the font size change ---------- */
@@ -2391,13 +2428,27 @@ const Wake=(()=>{let lock=null,idleT=null,last='',busy=false,vid=null,vlast='';
     if(S.awake===false)return 'オフ';if(S.awake!=='video'||lock||last==='ok'||(can&&!last))return sys;
     return sys+'　→　強めの方法：'+(vid&&!vid.paused?'いま有効です':vlast&&vlast!=='ok'?'これも使えませんでした（'+vlast+'）':'本を開いて画面に一度さわると始まります');}};})();
 
+/* ---------- keeping every device on the same version ----------
+   A home-screen app can stay alive for days without ever loading the page again, and two devices on different versions disagree about where a book is.
+   So: when the app starts and each time it comes back to the front (at most every 10 minutes), it looks at the published page; if that is newer it saves and reloads.
+   A book that was open is reopened at the same place by the start-up code. */
+let updAt=0;
+async function checkUpdate(){if(navigator.onLine===false||location.protocol==='file:'||Date.now()-updAt<600000)return;updAt=Date.now();
+  try{const r=await fetch('./',{cache:'no-store'});if(!r.ok)return;const m=/const BUILD=(\d+);/.exec(await r.text()),n=m?+m[1]:0;if(n<=BUILD)return;
+    const t=LS.get('updTried',null);if(t&&t.n===n&&Date.now()-t.at<1800000)return; // already tried this one and still got the old page: wait before trying again
+    LS.set('updTried',{n,at:Date.now()});const el=document.activeElement;if(el&&/^(INPUT|TEXTAREA)$/.test(el.tagName)&&el.type!=='file')return; // not while something is being typed
+    saveNow();slog(`新しい版（${n}）に更新します`);plog(`新しい版（${n}）に更新のため再読み込み`);location.reload();}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkUpdate();});
+addEventListener('pageshow',e=>{if(e.persisted)checkUpdate();});
+
 /* ---------- start ---------- */
 (async()=>{applySettings();addIcons($('#aa'));await DB.open();await loadKnown();loadUserFonts().then(()=>{if(USERFONTS.length){applyFont();if(!readerEl.hidden)relayout();}});
   LS.set('shelf',Object.assign({filter:'all',sort:'recent'},LS.get('shelf',{}),{folder:LS.get('homeFolder','')})); // open the library on the chosen view
   await renderHome();
-  {const oid=LS.get('openId','');if(oid){LS.set('openId','');try{if(await DB.get('books',oid))await openBook(oid);}catch(e){}}}
+  {const oid=LS.get('openId','');if(oid){LS.set('openId','');plog('アプリが再起動された（本を開いたままだった）');try{if(await DB.get('books',oid))await openBook(oid);}catch(e){}}}
   if(syncCfg()){syncQuiet();loadShelves().catch(()=>{});}
   try{if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});}catch(e){}
+  setTimeout(checkUpdate,4000);
   window.__ready=true;})();
 </script>
 </body>
