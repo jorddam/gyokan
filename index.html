@@ -657,7 +657,7 @@ async function importEpub(file){
 }
 
 /* ---------- home: today, shelf, vocab, settings ---------- */
-const BUILD=53;
+const BUILD=54;
 function slog(msg){try{const a=LS.get('syncLog',[]),d=new Date();a.push(`${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')} ${msg}`);LS.set('syncLog',a.slice(-90));}catch(e){}} // shown in settings and sent with the sync record, so devices on different versions can be told apart
 let toastT;function toast(msg,ms=2600,act){let t=$('.toast');if(!t){t=h('div',{class:'toast',role:'status'});document.body.append(t);}t.textContent=msg;if(act)t.append(h('button',{style:'margin-left:12px;padding:4px 12px;border-radius:999px;border:1px solid currentColor;background:none;color:inherit;font:inherit',onclick:()=>{t.hidden=true;act.fn();}},act.label));t.hidden=false;clearTimeout(toastT);if(ms)toastT=setTimeout(()=>{t.hidden=true;},ms);}
 async function addFiles(files){files=[...files].filter(f=>/\.epub$/i.test(f.name)||f.type==='application/epub+zip');if(!files.length){toast('EPUBファイルを選んでください');return;}
@@ -1115,6 +1115,8 @@ function renderSettings(root){
     S.simple?null:h('div',{class:'row'},h('span',null,'一日のページ数',h('small',null,'1ページは600字。読書中の本に順番に割り振ります。月と年の目標もこの数から決まります。')),h('div',{class:'step'},h('button',{'aria-label':'減らす',onclick:()=>bump(-1)},'−'),out,h('button',{'aria-label':'増やす',onclick:()=>bump(1)},'＋'))),
     h('div',{class:'row'},h('span',null,'バックアップ',h('small',null,'読書位置・単語帳・設定を一つのファイルにします。本はEPUBから入れ直します。')),h('div',{class:'step'},h('button',{class:'ghost',onclick:exportBackup},'書き出す'),h('button',{class:'ghost',onclick:()=>$('#backupFile').click()},'読み込む'))),
     knownRow(),
+    (()=>{const mk=(v,t)=>h('button',{class:'ghost','aria-pressed':String((S.awake!==false)===v),onclick:()=>{S.awake=v;saveSettings();Wake.poke();renderHome();}},t);
+      return h('div',{class:'row'},h('span',null,'読書中は画面を暗くしない',h('small',null,'本を開いている間、画面が暗くなったりロックされたりしないようにします。15分さわらないと解除されます。　この端末：'+Wake.report())),h('div',{class:'step'},mk(true,'オン'),mk(false,'オフ')));})(),
     syncRow(),
     (()=>{const mk=(v,t)=>h('button',{class:'ghost','aria-pressed':String((S.resume==='mark'?'mark':'page')===v),onclick:()=>{S.resume=v;saveSettings();renderHome();}},t);
       return h('div',{class:'row'},h('span',null,'本を開く場所',h('small',null,'「読んでいた所」は、最後に読んでいた場所（その後に「読んだ」印を押していれば、その印のすぐ後）から始めます。「読んだの続き」は、いつも最後の印のすぐ後から始めます。')),h('div',{class:'step'},mk('page','読んでいた所'),mk('mark','「読んだ」の続き')));})(),
@@ -2362,6 +2364,22 @@ const Music=(()=>{
   return {set,render,get mode(){return mode;}};
 })();
 /* ===== END MUSIC ===== */
+
+/* ---------- keep the screen awake while a book is open ----------
+   Asks the system not to dim or lock the screen (Screen Wake Lock). Held only while a book is on screen and the app is in front,
+   and let go after 15 minutes without a touch, scroll or page turn, so a tablet left lying open still goes to sleep.
+   The system may refuse (it is allowed to in a power-saving mode); the settings row says what happened on this device. */
+const Wake=(()=>{let lock=null,idleT=null,last='',busy=false;
+  const can='wakeLock' in navigator,want=()=>S.awake!==false&&!readerEl.hidden&&!document.hidden&&!!R.book;
+  async function on(){if(!can||lock||busy||!want())return;busy=true;try{const l=await navigator.wakeLock.request('screen');if(!want()){l.release().catch(()=>{});}else{lock=l;last='ok';l.addEventListener('release',()=>{if(lock===l)lock=null;});}}catch(e){last=(e&&e.name)||'err';}busy=false;}
+  function off(){clearTimeout(idleT);idleT=null;const l=lock;lock=null;if(l)l.release().catch(()=>{});}
+  function poke(){if(!want()){off();return;}clearTimeout(idleT);idleT=setTimeout(off,15*60000);on();}
+  let pT=0;const act=()=>{const n=Date.now();if(n-pT>4000){pT=n;poke();}};
+  for(const ev of ['pointerdown','keydown','wheel'])readerEl.addEventListener(ev,act,{passive:true,capture:true});
+  viewport.addEventListener('scroll',act,{passive:true});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)off();else poke();});
+  new MutationObserver(()=>{if(readerEl.hidden)off();else poke();}).observe(readerEl,{attributes:true,attributeFilter:['hidden']});
+  return {poke,off,report(){return !can?'この端末のブラウザーは対応していません':S.awake===false?'オフ':lock?'いま有効です':last==='ok'||!last?'本を開いている間だけ働きます':last==='NotAllowedError'?'システムに断られました（省電力モードなどが理由のことがあります）':'使えませんでした（'+last+'）';}};})();
 
 /* ---------- start ---------- */
 (async()=>{applySettings();addIcons($('#aa'));await DB.open();await loadKnown();loadUserFonts().then(()=>{if(USERFONTS.length){applyFont();if(!readerEl.hidden)relayout();}});
