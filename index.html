@@ -128,7 +128,11 @@ body.drag #home{outline:2px dashed var(--accent);outline-offset:-14px}
 .sheet li button{display:block;width:100%;text-align:start;padding:11px 12px;border-radius:8px;font-size:.92rem;line-height:1.45}
 .sheet li button[aria-current=true]{color:var(--accent);font-weight:600;background:var(--bg)}
 .bar{gap:18px}
-.tabs{display:flex;gap:4px;flex:1;margin-left:14px}
+.tabs{display:flex;gap:4px;flex:1;min-width:0;margin-left:14px;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.tabs::-webkit-scrollbar{display:none}
+.tabs button{flex:none;white-space:nowrap}
+.bar .mark,.bar .add,.vhead .add{flex:none;white-space:nowrap}
+@media (max-width:560px){.bar{gap:8px}.tabs{margin-left:4px;gap:0}.tabs button{padding:8px 9px;font-size:.92rem}}
 /* the media hub: the live site in a frame that fills everything under the tab bar; the frame scrolls, nothing around it does */
 #home.hubon{height:100%;min-height:0;max-width:none;display:flex;flex-direction:column;overflow:hidden;padding:calc(var(--sat) + 10px) 0 0}
 #home.hubon .bar{margin:0 0 8px;padding:0 calc(var(--sar) + 16px) 0 calc(var(--sal) + 16px);flex:none}
@@ -216,6 +220,23 @@ body.drag #home{outline:2px dashed var(--accent);outline-offset:-14px}
 .goals .lab b{font-size:1.05rem;color:var(--ink);font-variant-numeric:tabular-nums;font-weight:600}
 .goals .lab b span{font-size:.8rem;color:var(--mute);font-weight:400}
 .goals .prog{height:3px;margin-top:7px}
+.kiji{list-style:none;margin:0 0 8px;padding:0;border-top:1px solid var(--line)}
+.kiji li{position:relative;display:flex;align-items:center;border-bottom:1px solid var(--line)}
+.kiji .open{flex:1;min-width:0;display:flex;gap:14px;align-items:center;justify-content:space-between;text-align:start;padding:13px 2px}
+.kiji .open>span:first-child{min-width:0}
+.kiji .t{display:block;font-family:var(--mincho);font-size:1.02rem;line-height:1.5;font-weight:600;color:var(--ink)}
+.kiji .s{display:block;font-size:.78rem;color:var(--mute);margin-top:3px}
+.kiji .st{flex:none;font-size:.76rem;color:var(--mute);white-space:nowrap}
+.kiji .st.new{color:var(--accent);font-weight:600}
+.kiji li.done .t{font-weight:400;color:var(--mute)}
+.kiji .more{margin:0 0 0 4px}
+.kiji .menu{bottom:auto;top:calc(100% - 8px)}
+.kday{font-size:.82rem;color:var(--mute);margin:24px 0 8px;letter-spacing:.06em}
+.kiji-more{display:block;margin:18px auto 0}
+.kiji-note{color:var(--mute);font-size:.86rem;line-height:1.8;margin:0 0 18px}
+.kiji-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:38px 0 10px}
+.kiji-head h3{font-family:var(--mincho);font-size:1.05rem;font-weight:600;margin:0;letter-spacing:.08em}
+.kiji-head button{font-size:.82rem;color:var(--mute);text-decoration:underline;text-underline-offset:3px}
 .plan{list-style:none;margin:30px 0 0;padding:0;border-top:1px solid var(--line)}
 .plan li{border-bottom:1px solid var(--line)}
 .plan button{display:grid;grid-template-columns:44px 1fr auto;gap:16px;align-items:center;width:100%;padding:14px 4px;text-align:start}
@@ -428,7 +449,7 @@ body.drag #home{outline:2px dashed var(--accent);outline-offset:-14px}
   <div class="bar">
     <h1 class="mark">行間</h1>
     <nav class="tabs" aria-label="画面">
-      <button data-view="today">今日</button><button data-view="shelf">本棚</button><button data-view="vocab">単語</button><button data-view="quotes">書き抜き</button><button data-view="hub">ハブ</button><button data-view="settings">設定</button>
+      <button data-view="today">今日</button><button data-view="shelf">本棚</button><button data-view="arts">記事</button><button data-view="vocab">単語</button><button data-view="quotes">書き抜き</button><button data-view="hub">ハブ</button><button data-view="settings">設定</button>
     </nav>
     <button class="add" id="addBtn">本を追加</button>
   </div>
@@ -495,14 +516,19 @@ function addIcons(root){for(const lab of root.querySelectorAll('.row > span:firs
 const PAGE_CHARS=600; // one "page" = 600 characters, independent of font size
 
 /* ---------- storage ---------- */
+// An article from the 記事 shelf is kept like a book (same reader, same marks) but never among the books: its record sits in the
+// kv store under an id that starts with "art-". DB.get/put/del('books', …) find it there by that id; DB.all('books') is books only,
+// so the shelf, the daily plan, the backup's book list and the book files in the sync repository never see an article.
+const isArt=id=>typeof id==='string'&&id.startsWith('art-');
 const DB={db:null,mem:{books:new Map(),content:new Map(),vocab:new Map(),ink:new Map(),notes:new Map(),quotes:new Map(),kv:new Map()},
   async open(){try{this.db=await new Promise((res,rej)=>{const r=indexedDB.open('gyokan',6);r.onupgradeneeded=()=>{for(const n of ['books','content','vocab','ink','notes','quotes','kv'])if(!r.result.objectStoreNames.contains(n))r.result.createObjectStore(n,{keyPath:'id'});};r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);r.onblocked=()=>rej(new Error('blocked'));});}catch(e){this.db=null;}
     try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist().catch(()=>{});}catch(e){}},
   run(store,mode,fn){if(!this.db)return Promise.resolve(fn(null));return new Promise((res,rej)=>{let out;try{const tx=this.db.transaction(store,mode);const rq=fn(tx.objectStore(store));if(rq)rq.onsuccess=()=>{out=rq.result;};tx.oncomplete=()=>res(out);tx.onerror=tx.onabort=()=>rej(tx.error);}catch(e){rej(e);}});},
-  get(s,id){return this.run(s,'readonly',o=>o?o.get(id):null).then(v=>this.db?v:this.mem[s].get(id));},
+  get(s,id){if(s==='books'&&isArt(id))s='kv';return this.run(s,'readonly',o=>o?o.get(id):null).then(v=>this.db?v:this.mem[s].get(id));},
+  range(s,lo,hi){return this.run(s,'readonly',o=>o?o.getAll(IDBKeyRange.bound(lo,hi)):null).then(v=>this.db?v:[...this.mem[s].values()].filter(x=>x.id>=lo&&x.id<=hi));},
   all(s){return this.run(s,'readonly',o=>o?o.getAll():null).then(v=>this.db?v:[...this.mem[s].values()]);},
-  put(s,v){if(s!=='content')markDirty();if(!this.db){this.mem[s].set(v.id,v);return Promise.resolve();}return this.run(s,'readwrite',o=>o.put(v));},
-  del(s,id){if(s!=='content')markDirty();if((s==='vocab'||s==='quotes'||s==='notes')&&!syncApplying){const g=LS.get('goneIds',{});g[id]=Date.now();LS.set('goneIds',g);}if(!this.db){this.mem[s].delete(id);return Promise.resolve();}return this.run(s,'readwrite',o=>o.delete(id));}
+  put(s,v){if(s==='books'&&v&&isArt(v.id))s='kv';if(s!=='content')markDirty();if(!this.db){this.mem[s].set(v.id,v);return Promise.resolve();}return this.run(s,'readwrite',o=>o.put(v));},
+  del(s,id){if(s==='books'&&isArt(id))s='kv';if(s!=='content')markDirty();if((s==='vocab'||s==='quotes'||s==='notes')&&!syncApplying){const g=LS.get('goneIds',{});g[id]=Date.now();LS.set('goneIds',g);}if(!this.db){this.mem[s].delete(id);return Promise.resolve();}return this.run(s,'readwrite',o=>o.delete(id));}
 };
 const S=Object.assign({size:20,theme:null,font:'mincho',pages:12,simple:false,scroll:false,furi:'auto',mg:0},(()=>{try{return JSON.parse(localStorage.getItem('gyokan.settings'))||{};}catch(e){return {};}})());S.simple=false; // the simple view is gone: one view, AI only when asked for
 if(!S.theme)S.theme=matchMedia('(prefers-color-scheme:dark)').matches?'sumi':'shiro';
@@ -616,7 +642,7 @@ function plainText(root){let s='';const w=document.createTreeWalker(root,NodeFil
 async function thumb(bytes,type){try{const bmp=await createImageBitmap(new Blob([bytes],{type}));const w=Math.min(420,bmp.width),ht=Math.round(bmp.height*w/bmp.width);const c=document.createElement('canvas');c.width=w;c.height=ht;c.getContext('2d').drawImage(bmp,0,0,w,ht);return c.toDataURL('image/jpeg',.82);}catch(e){return null;}}
 const MIME={jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',gif:'image/gif',webp:'image/webp',svg:'image/svg+xml'};
 
-async function importEpub(file){
+async function importEpub(file,art){
   const zip=await unzip(await file.arrayBuffer());
   const cx=await zip.text('META-INF/container.xml');if(!cx)throw new Error('EPUBではないようです');
   const opfPath=tags(parseXml(cx),'rootfile')[0]?.getAttribute('full-path');
@@ -653,8 +679,9 @@ async function importEpub(file){
   let cover=null;const coverId=tags(opf,'meta').find(m=>m.getAttribute('name')==='cover')?.getAttribute('content');
   const coverItem=[...items.values()].find(i=>/cover-image/.test(i.props))||items.get(coverId);
   if(coverItem&&/^image\//.test(coverItem.type||typeOf(coverItem.path))){const b=await zip.bytes(coverItem.path);if(b)cover=await thumb(b,coverItem.type||typeOf(coverItem.path));}
-  const id='b'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+  const id=art?art.id:'b'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
   const book={id,title,author,cover,added:Date.now(),opened:0,total:chapters.reduce((a,c)=>a+c.chars,0),chapters,toc,pos:{ch:0,off:0},progress:0,status:'queue',excerpt:firstText,vertical:ppd?ppd==='rtl':(lang.startsWith('ja')||!lang)};
+  if(art){book.art={date:art.date||'',source:art.source||'',url:art.url||''};await DB.put('content',{id,chapters:htmls,res});await quietPut('books',book);return book;} // an article: no folder, no twin check, nothing for the book sync
   // the same book again (same title, author and length): leave the shelf as it is
   const twin=(await DB.all('books')).find(x=>sameBook(x,book));if(twin){const e=new Error('dup');e.dup=twin.title;throw e;}
   const pend=LS.get('pending',[]),pi=pend.findIndex(p=>sameBook(p,book));
@@ -665,7 +692,7 @@ async function importEpub(file){
 }
 
 /* ---------- home: today, shelf, vocab, settings ---------- */
-const BUILD=59;
+const BUILD=60;
 function plog(msg){try{const a=LS.get('posLog',[]),d=new Date();a.push(`${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')}:${String(d.getSeconds()).padStart(2,'0')} ${msg}`);LS.set('posLog',a.slice(-120));}catch(e){}}
 const pc1=x=>(x*100).toFixed(1)+'%';
 function slog(msg){try{const a=LS.get('syncLog',[]),d=new Date();a.push(`${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')} ${msg}`);LS.set('syncLog',a.slice(-90));}catch(e){}} // shown in settings and sent with the sync record, so devices on different versions can be told apart
@@ -688,7 +715,8 @@ const pct=b=>Math.round((b.progress||0)*100);
 const STATUS={reading:'読書中',queue:'積読',paused:'休止',done:'読了'};
 let view=LS.get('view','today');
 const HUB_URL='https://jorddam.github.io/jphub/';
-// The hub is the live site itself, shown in a frame. Nothing is passed into it and nothing is read from it; it keeps its own sign-in.
+// The hub is the live site itself, shown in a frame. Nothing is passed into it and nothing is read from the frame; it keeps its own sign-in.
+// (One thing is shared outside the frame: the 記事 shelf may use the hub's saved sign-in on this device to read the hub's own data repository. See artSources.)
 // The frame is made once and kept, so going to another tab and back does not reload it. Pressing ハブ again while on it goes back to the hub's first page.
 let hubFrame=null,hubMsg=null;
 function hubLoad(again){const box=$('#hub');if(navigator.onLine===false){if(hubFrame){hubFrame.remove();hubFrame=null;}
@@ -704,8 +732,9 @@ async function renderHome(){
   for(const t of document.querySelectorAll('.tabs button')){t.setAttribute('aria-current',t.dataset.view===view);t.hidden=S.simple&&t.dataset.view==='today';}
   $('#addBtn').hidden=view!=='shelf'||!books.length;
   showHub(view==='hub');if(view==='hub')return; // the hub is not redrawn by background refreshes
+  const kiji=view==='arts'||view==='today'?await artRows().catch(()=>[]):null; // gathered before the page is cleared: nothing below waits, so overlapping redraws cannot draw a section twice
   const root=$('#view');root.textContent='';
-  if(view==='shelf')renderShelf(root,books);else if(view==='vocab')await renderVocab(root);else if(view==='quotes')await renderQuotes(root,books);else if(view==='settings')renderSettings(root);else renderToday(root,books);
+  if(view==='shelf')renderShelf(root,books);else if(view==='arts')renderArts(root,kiji);else if(view==='vocab')await renderVocab(root);else if(view==='quotes')await renderQuotes(root,books.concat(await artsAll()));else if(view==='settings')renderSettings(root);else{renderToday(root,books);try{artTodayNode(root,kiji);}catch(e){}}
 }
 const emptyShelf=()=>h('div',{class:'empty'},h('p',{class:'big'},'本棚は空です'),h('p',null,'EPUBを追加すると、ここに並びます。'),h('button',{class:'add',onclick:()=>$('#file').click()},'EPUBを追加'));
 function heroNode(b,note,btn){return h('button',{class:'hero',onclick:()=>openBook(b.id),'aria-label':`${b.title}を読む`},
@@ -911,6 +940,7 @@ async function makeBackup(){const books=await DB.all('books');await stampEdits(b
     gone:LS.get('gone',{}),goneIds:LS.get('goneIds',{}),
     folders:LS.get('folders',[]),books:mine.concat(waiting),vocab:await DB.all('vocab'),
     summaries:await loadSums(),
+    arts:await artBackup().catch(()=>undefined),artQuotes:(await DB.all('quotes')).filter(n=>isArt(n.bookId)),artNotes:(await DB.all('notes')).filter(n=>isArt(n.bookId)),artInk:(await DB.all('ink')).filter(r=>isArt(r.id)&&r.strokes&&r.strokes.length),
     quotes:(await DB.all('quotes')).map(n=>{const b=books.find(x=>x.id===n.bookId);return b?Object.assign({},n,{sig:{title:b.title,author:b.author,total:b.total}}):null;}).filter(Boolean),
     notes:(await DB.all('notes')).map(n=>{const b=books.find(x=>x.id===n.bookId);return b?Object.assign({},n,{sig:{title:b.title,author:b.author,total:b.total}}):null;}).filter(Boolean),
     ink:(await DB.all('ink')).map(r=>{const i=r.id.lastIndexOf(':'),b=books.find(x=>x.id===r.id.slice(0,i));return b&&r.strokes.length?{book:{title:b.title,author:b.author,total:b.total},ch:+r.id.slice(i+1),strokes:r.strokes}:null;}).filter(Boolean)};}
@@ -948,6 +978,7 @@ async function restoreBackup(data){
   for(const n of data.notes||[]){if(gi[n.id])continue;const b=books.find(x=>sameBook(x,n.sig));if(b){const c=Object.assign({},n,{bookId:b.id});delete c.sig;await DB.put('notes',c);}}
   for(const r of data.ink||[]){const b=books.find(x=>sameBook(x,r.book));if(b)await DB.put('ink',{id:b.id+':'+r.ch,strokes:r.strokes});}
   if(pending.length)await DB.put('kv',{id:'syncLast',quotes:(data.quotes||[]).filter(n=>pending.some(p=>n.sig&&sameBook(p,n.sig))),notes:(data.notes||[]).filter(n=>pending.some(p=>n.sig&&sameBook(p,n.sig))),ink:(data.ink||[]).filter(r=>pending.some(p=>sameBook(p,r.book)))}); // kept for books whose files are still to come
+  try{await artRestore(data,gi);}catch(e){slog('記事の記録を反映できませんでした：'+(e&&e.message||e));}
   if(data.srsDay&&data.srsDay.day===todayStr()){const d=LS.get('srsDay',null);if(!d||d.day!==data.srsDay.day)LS.set('srsDay',data.srsDay);else LS.set('srsDay',{day:d.day,rev:Math.max(d.rev,data.srsDay.rev),fresh:Math.max(d.fresh,data.srsDay.fresh)});}
   if(Array.isArray(data.summaries))await mergeSums(data.summaries);
   if(Array.isArray(data.known)&&(data.knownAt||0)>=LS.get('knownAt',0)){Known.clear();for(const w of data.known)Known.add(w);await saveKnown();LS.set('knownAt',data.knownAt||0);} // the list changed last on the other device
@@ -1138,6 +1169,7 @@ function renderSettings(root){
     (()=>{const cur=S.awake===false?'off':S.awake==='video'?'video':'on',mk=(k,v,t)=>h('button',{class:'ghost','aria-pressed':String(cur===k),onclick:()=>{S.awake=v;saveSettings();Wake.poke();renderHome();}},t);
       return h('div',{class:'row'},h('span',null,'読書中は画面を暗くしない',h('small',null,'本を開いている間、画面が暗くなったりロックされたりしないようにします。15分さわらないと解除されます。「強め」は、通常の方法が断られたとき（省電力モードなど）に無音の小さな動画を流して画面を保ちます。ほかのアプリの音楽が止まることがあります。'),h('small',null,'この端末：'+Wake.report())),h('div',{class:'step'},mk('on',true,'オン'),mk('video','video','強め'),mk('off',false,'オフ')));})(),
     syncRow(),
+    artRow(),
     (()=>{const mk=(v,t)=>h('button',{class:'ghost','aria-pressed':String((S.resume==='mark'?'mark':'page')===v),onclick:()=>{S.resume=v;saveSettings();renderHome();}},t);
       return h('div',{class:'row'},h('span',null,'本を開く場所',h('small',null,'「読んでいた所」は、最後に読んでいた場所（その後に「読んだ」印を押していれば、その印のすぐ後）から始めます。「読んだの続き」は、いつも最後の印のすぐ後から始めます。'),h('details',{style:'margin-top:6px'},h('summary',{style:'font-size:.8rem;opacity:.7'},'位置の記録を見る'),h('pre',{style:'font:inherit;font-size:.72rem;line-height:1.5;white-space:pre-wrap;opacity:.8;max-height:40vh;overflow:auto;user-select:text;-webkit-user-select:text'},LS.get('posLog',[]).slice().reverse().join('\n')||'まだ記録はありません'))),h('div',{class:'step'},mk('page','読んでいた所'),mk('mark','「読んだ」の続き')));})(),
     h('div',{class:'row'},h('span',null,'読書の記録',h('small',null,S.simple?'本文の「読んだ」を押した分の合計です。':'本文の「読んだ」を押した分の合計です。ページの目標もこの数で進みます。')),h('div',{class:'step'},h('button',{class:'ghost',onclick:showStats},'見る'))),
@@ -1154,6 +1186,152 @@ $('#file').onchange=e=>{addFiles(e.target.files);e.target.value='';};
 addEventListener('dragover',e=>{e.preventDefault();document.body.classList.add('drag');});
 addEventListener('dragleave',()=>document.body.classList.remove('drag'));
 addEventListener('drop',e=>{e.preventDefault();document.body.classList.remove('drag');if(e.dataTransfer&&e.dataTransfer.files.length&&$('#reader').hidden)addFiles(e.dataTransfer.files);});
+
+/* ---------- 記事: the daily five, read here ----------
+   A job in the hub's private data repository saves a reading copy of each new article (a one-article EPUB) on that repository's
+   "reader" branch, with a list in index.json. This shelf shows that list, fetches a copy when it is first needed (the newest few
+   ahead of time, so they can be read offline) and opens it in the same reader as a book. An article stays until it is taken off the shelf here.
+   Where each article was left, its 「読んだ」 marks and what was taken off travel in the sync record under "arts"; the copies themselves
+   are fetched by each device from the data repository. Article reading is counted in its own log (artlog), apart from the book page goals. */
+const ART_REF='reader',ART_REPO='jphub-data',ART_AHEAD=3; // ART_AHEAD: days of new articles fetched ahead of time
+async function quietPut(s,v){const was=syncApplying;syncApplying=true;const w=DB.put(s,v);syncApplying=was;await w;} // saved without counting as a change to send
+async function quietDel(s,id){const was=syncApplying;syncApplying=true;const w=DB.del(s,id);syncApplying=was;await w;}
+const artsAll=()=>DB.range('kv','art-','art-￿');
+// Who may read the data repository, in the order tried: a token typed into settings here; this app's own sync token (when it covers that repository too);
+// last, the hub's sign-in saved on this device (same site, same owner, the repository it was made for). Whichever works is remembered.
+// A token is only ever sent to api.github.com, and only to read.
+function artSources(){const out=[],own=LS.get('artSrc',null);if(own&&own.repo&&own.token)out.push({repo:own.repo,token:own.token,via:'own'});
+  const c=syncCfg();if(c&&c.token&&c.repo&&c.repo.includes('/'))out.push({repo:c.repo.split('/')[0]+'/'+ART_REPO,token:c.token,via:'sync'});
+  try{const hub=JSON.parse(localStorage.getItem('jphub.gh'));if(hub&&hub.repo&&hub.token)out.push({repo:String(hub.repo),token:String(hub.token),via:'hub'});}catch(e){}
+  return out;}
+const ART_VIA={own:'ここで入れたトークン',sync:'同期のトークン',hub:'ハブのサインイン'};
+async function artGet(path,headers){const srcs=artSources();if(!srcs.length)throw new Error('nosrc');
+  const pref=LS.get('artVia','');srcs.sort((a,b)=>(b.via===pref)-(a.via===pref));let last=0;
+  for(const s of srcs){const r=await fetch(`https://api.github.com/repos/${s.repo}/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${ART_REF}`,{cache:'no-store',headers:Object.assign({'Authorization':'Bearer '+s.token,'Accept':'application/vnd.github.raw+json','X-GitHub-Api-Version':'2022-11-28'},headers||{})});
+    if(r.ok||r.status===304){if(pref!==s.via)LS.set('artVia',s.via);return r;}last=r.status;if(![401,403,404].includes(r.status))break;}
+  throw new Error(last===404?'notfound':last===401||last===403?'denied':'GitHub '+last);}
+const artErr=e=>{const m=String(e&&e.message||e);return m==='nosrc'?'GitHubにつながっていません':m==='notfound'||m==='denied'?'いまのトークンではハブのデータ用リポジトリを読めません。この端末でハブにトークンでサインインするか、設定の「記事」でトークンを入れてください':/Failed to fetch|NetworkError|Load failed/i.test(m)?'通信できません':m;};
+// the list, as last fetched (kept on the device, so the shelf opens offline)
+let artIdx=null,artAt=0,artRun=null,artMsg='';
+const ART_ID=/^art-[A-Za-z0-9]{1,64}$/,ART_FILE=/^\d{4}-\d{2}\/art-[A-Za-z0-9]{1,64}\.epub$/;
+async function artIndex(){if(!artIdx)artIdx=(await DB.get('kv','kijiIndex'))||{id:'kijiIndex',list:[],etag:'',at:0};return artIdx;}
+// only well-formed entries are taken: ids and file names of the expected shape, web addresses only
+function artClean(d){const out=[],seen=new Set();for(const a of (d&&Array.isArray(d.articles)?d.articles:[])){if(!a||typeof a!=='object'||!ART_ID.test(a.id||'')||seen.has(a.id))continue;
+    const url=typeof a.url==='string'&&/^https?:\/\//i.test(a.url)?a.url:'',file=typeof a.file==='string'&&ART_FILE.test(a.file)?a.file:null;if(!file&&!url)continue;seen.add(a.id);
+    out.push({id:a.id,date:/^\d{4}-\d{2}-\d{2}$/.test(a.date||'')?a.date:'',title:String(a.title||'').slice(0,200)||'（無題）',source:String(a.source||'').slice(0,60),author:String(a.author||'').slice(0,60),url,file,bytes:+a.bytes||0,chars:+a.chars||0,pages:+a.pages||0,pics:+a.pics||0,partial:!!a.partial});}
+  return out.sort((x,y)=>x.date<y.date?1:x.date>y.date?-1:0);}
+// look for new articles: at most every ten minutes unless asked. Resolves true when the list changed.
+function artRefresh(force){if(artRun)return artRun;if(!force&&Date.now()-artAt<600000)return Promise.resolve(false);
+  if(!artSources().length){artMsg='nosrc';return Promise.resolve(false);}if(navigator.onLine===false)return Promise.resolve(false);
+  artAt=Date.now();return artRun=(async()=>{try{const idx=await artIndex(),r=await artGet('index.json',idx.etag&&idx.list.length?{'If-None-Match':idx.etag}:null);let ch=false;
+      if(r.status!==304){const list=artClean(JSON.parse(await r.text()));ch=JSON.stringify(list)!==JSON.stringify(idx.list);idx.list=list;idx.etag=r.headers.get('etag')||'';}
+      idx.at=Date.now();artMsg='';await quietPut('kv',idx);artAhead().catch(()=>{});return ch;
+    }catch(e){artMsg=String(e&&e.message||e);throw e;}finally{artRun=null;}})();}
+function artCheck(force){return artRefresh(force).then(ch=>{if(ch&&readerEl.hidden&&(view==='arts'||view==='today'))homeRefresh();return ch;},()=>{if(readerEl.hidden&&view==='arts')homeRefresh();return false;});}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)artCheck();});
+addEventListener('online',()=>artCheck());
+// fetch one article's copy and put it on the shelf (with the place and marks another device already recorded for it)
+const artBusy=new Map();
+function artFetch(e){if(artBusy.has(e.id))return artBusy.get(e.id);
+  const p=(async()=>{const r=await artGet(e.file),buf=await r.arrayBuffer();if(e.bytes&&buf.byteLength!==e.bytes)throw new Error('記事が途中までしか届きませんでした');
+    const book=await importEpub(new File([buf],e.id+'.epub',{type:'application/epub+zip'}),e);
+    const pend=LS.get('artPend',{});if(pend[e.id]){applyMeta(book,pend[e.id],true);delete pend[e.id];LS.set('artPend',pend);await quietPut('books',book);}
+    if(LS.get('artGone',{})[e.id]&&!(R.book&&R.book.id===e.id)){await DB.del('content',e.id);await quietDel('books',e.id);} // taken off on another device while this copy was on its way
+    return book;})().finally(()=>artBusy.delete(e.id));
+  artBusy.set(e.id,p);return p;}
+// the newest articles are fetched ahead of time: the last few days, and always the newest day on the list
+let artGetting=false;
+async function artAhead(){if(artGetting||LS.get('artAuto',true)===false||navigator.onLine===false)return;artGetting=true;
+  try{const idx=await artIndex(),gone=LS.get('artGone',{}),have=new Set((await artsAll()).map(b=>b.id)),d=new Date();d.setDate(d.getDate()-ART_AHEAD);
+    const since=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`,newest=(idx.list[0]||{}).date||'';let n=0;
+    for(const e of idx.list){if(!e.file||gone[e.id]||LS.get('artGone',{})[e.id]||have.has(e.id)||(e.date<since&&e.date!==newest))continue;if(n>=20)break;
+      try{await artFetch(e);n++;}catch(err){if(fullErr(err)||navigator.onLine===false||/^(denied|nosrc)$/.test(String(err&&err.message)))break;}}
+    if(n&&readerEl.hidden&&(view==='arts'||view==='today'))homeRefresh();
+  }finally{artGetting=false;}}
+// what travels in the sync record: where each article was left (also for articles this device has not fetched), what was taken off, and the reading log
+async function artBackup(){const state=Object.assign({},LS.get('artPend',{}));
+  for(const b of await artsAll())if(b.opened||b.read||b.posAt||b.status==='done')state[b.id]={pos:b.pos,posAt:b.posAt||undefined,progress:b.progress||0,status:b.status,opened:b.opened||0,read:b.read||undefined,unread:b.unread||undefined};
+  return {v:1,state,gone:LS.get('artGone',{}),log:LS.get('artlog',{})};}
+async function artRestore(data,gi){const a=data&&data.arts;
+  if(a&&typeof a==='object'){const gone=LS.get('artGone',{}),pend=LS.get('artPend',{});let gc=false,pc=false;
+    for(const k in a.gone||{})if(isArt(k)&&(+a.gone[k]||0)>(gone[k]||0)){gone[k]=+a.gone[k];gc=true;}if(gc)LS.set('artGone',gone);
+    for(const id in gone){if(pend[id]){delete pend[id];pc=true;}if(R.book&&R.book.id===id)continue;if(await DB.get('books',id)){await DB.del('books',id);await DB.del('content',id);}}
+    for(const id in a.state||{}){const p=a.state[id];if(!isArt(id)||gone[id]||!p||typeof p!=='object')continue;
+      const b=R.book&&R.book.id===id?R.book:await DB.get('books',id);
+      if(b){applyMeta(b,p);await DB.put('books',b);}else{if(pend[id])applyMeta(pend[id],p);else pend[id]=p;pc=true;}}
+    if(pc)LS.set('artPend',pend);
+    if(a.log&&typeof a.log==='object'){const l=LS.get('artlog',{});for(const k in a.log)l[k]=Math.max(l[k]||0,+a.log[k]||0);LS.set('artlog',l);}}
+  for(const n of (data&&data.artQuotes)||[])if(n&&n.id&&isArt(n.bookId)&&!gi[n.id])await DB.put('quotes',n);
+  for(const n of (data&&data.artNotes)||[])if(n&&n.id&&isArt(n.bookId)&&!gi[n.id])await DB.put('notes',n);
+  for(const r of (data&&data.artInk)||[])if(r&&isArt(r.id)&&Array.isArray(r.strokes))await DB.put('ink',r);}
+// the shelf's rows: every listed article that has not been taken off, with what this device knows about it
+async function artRows(){const idx=await artIndex(),gone=LS.get('artGone',{}),have=new Map((await artsAll()).map(b=>[b.id,b])),pend=LS.get('artPend',{});
+  return idx.list.filter(e=>!gone[e.id]).map(e=>{const b=have.get(e.id),p=b||pend[e.id]||null;return {e,p,here:!!b,st:!e.file?'link':p&&p.status==='done'?'done':p&&p.status==='reading'?'part':'new'};});}
+async function artOpen(e){if(!e.file){if(e.url)window.open(e.url,'_blank','noopener,noreferrer');return;}
+  if(!(await DB.get('books',e.id))||!(await DB.get('content',e.id))){
+    if(navigator.onLine===false){toast('この記事はまだこの端末にありません。通信がつながると読めます。',4500);return;}
+    toast('記事を取り込んでいます…',0);try{await artFetch(e);}catch(err){toast('記事を取り込めませんでした（'+artErr(err)+'）',6500);return;}}
+  LS.set('artLast',e.id);await openBook(e.id);}
+// one article at random: from the ones not finished yet, as long as there are any
+async function artRandom(){const rows=(await artRows()).filter(r=>r.e.file&&(navigator.onLine!==false||r.here));
+  if(!rows.length){toast(navigator.onLine===false?'オフラインです。この端末に取り込んだ記事がまだありません。':'読める記事がまだありません。',4500);return;}
+  const fresh=rows.filter(r=>r.st!=='done'),last=LS.get('artLast','');let pool=fresh.length?fresh:rows;if(pool.length>1)pool=pool.filter(r=>r.e.id!==last);
+  const pick=pool[Math.floor(Math.random()*pool.length)];if(!fresh.length)toast('未読の記事はありません。読み終えた中から選びました。',3200);
+  await artOpen(pick.e);}
+async function artMark(e,done){const b=await DB.get('books',e.id);
+  if(b){b.status=done?'done':'queue';if(!done){b.progress=0;b.pos={ch:0,off:0};}b.posAt=tick(b.posAt);await DB.put('books',b);}
+  else{const pend=LS.get('artPend',{}),q=pend[e.id]||{};q.status=done?'done':'queue';if(!done){q.progress=0;q.pos={ch:0,off:0};}q.posAt=tick(q.posAt);pend[e.id]=q;LS.set('artPend',pend);markDirty();}
+  renderHome();}
+async function artRemove(e){const g=LS.get('artGone',{}),pend=LS.get('artPend',{});g[e.id]=Date.now();LS.set('artGone',g);if(pend[e.id]){delete pend[e.id];LS.set('artPend',pend);}
+  await DB.del('content',e.id);await DB.del('books',e.id);markDirty();await renderHome();
+  toast('記事の棚から外しました',6000,{label:'元に戻す',fn:()=>{const g2=LS.get('artGone',{});delete g2[e.id];LS.set('artGone',g2);markDirty();renderHome();}});}
+const artDate=s=>{if(!s)return '日付なし';const d=new Date(s+'T00:00:00'),y=d.getFullYear()!==new Date().getFullYear()?d.getFullYear()+'年':'';return `${y}${d.getMonth()+1}月${d.getDate()}日（${'日月火水木金土'[d.getDay()]}）`;};
+function artRowNode(r){const e=r.e,li=h('li',{class:r.st==='done'?'done':null});
+  const sub=[e.source,e.author&&e.author!==e.source?e.author:'',e.file&&e.chars?`約${Math.max(1,Math.round(e.chars/PAGE_CHARS))}ページ`:'',e.file&&e.pics>=8?`写真${e.pics}枚`:'',e.partial?'一部のみ（続きは元のサイト）':''].filter(Boolean).join('　·　');
+  const label=!e.file?'元のサイトで読む ↗':r.st==='done'?'読了':r.st==='part'?`読みかけ ${Math.round(((r.p&&r.p.progress)||0)*100)}%`:'未読';
+  const open=h('button',{class:'open',onclick:()=>artOpen(e),'aria-label':`${e.title}を${e.file?'読む':'元のサイトで開く'}`},h('span',null,h('span',{class:'t'},e.title),h('span',{class:'s'},sub)),h('span',{class:'st'+(r.st==='new'?' new':'')},label));
+  const more=h('button',{class:'more','aria-label':`${e.title}のメニュー`,onclick:ev=>{ev.stopPropagation();const was=li.querySelector('.menu');document.querySelectorAll('.menu').forEach(m=>m.remove());if(was)return;
+    const menu=h('div',{class:'menu',onclick:x=>x.stopPropagation()});
+    if(e.url&&e.file)menu.append(h('button',{class:'plain',onclick:()=>{menu.remove();window.open(e.url,'_blank','noopener,noreferrer');}},'元の記事を開く ↗'));
+    if(e.file)menu.append(h('button',{class:'plain',onclick:()=>artMark(e,r.st!=='done')},r.st==='done'?'未読に戻す':'読了にする'));
+    let armed=false;const del=h('button',{onclick:()=>{if(!armed){armed=true;del.textContent='もう一度押すと外します';return;}artRemove(e);}},'棚から外す');menu.append(del);li.append(menu);}},'⋯');
+  li.append(open,more);return li;}
+let artShow=40;
+function renderArts(root,rows){
+  const st=Object.assign({filter:'all'},LS.get('artView',{})),set=p=>{LS.set('artView',Object.assign(st,p));artShow=40;renderHome();};
+  const can=rows.filter(r=>r.e.file),n=k=>can.filter(r=>r.st===k).length,left=n('new')+n('part'),today=LS.get('artlog',{})[todayStr()]||0;
+  root.append(h('div',{class:'vhead'},h('div',null,h('h2',null,'記事'),h('p',null,rows.length?`未読 ${left}本　全 ${rows.length}本`+(today?`　·　今日は約${Math.max(1,Math.round(today/PAGE_CHARS))}ページ`:''):'毎朝の5本が、ここに並びます。')),
+    can.length?h('button',{class:'add',onclick:()=>artRandom()},'ランダムに一本'):null));
+  if(!artSources().length)root.append(h('p',{class:'kiji-note'},'記事を取り込むには、設定で自動同期（GitHub）をつなぐか、この端末でハブにトークンでサインインしてください。'));
+  else if(artMsg&&artMsg!=='nosrc')root.append(h('p',{class:'kiji-note'},`記事の一覧を確認できませんでした（${artErr(artMsg)}）。`,h('button',{class:'ghost',style:'margin-left:10px',onclick:()=>artCheck(true).then(()=>renderHome())},'もう一度')));
+  if(!rows.length){artCheck();return;}
+  const chips=h('div',{class:'chips'});
+  for(const [k,label,c] of [['all','すべて',rows.length],['new','未読',n('new')],['part','読みかけ',n('part')],['done','読了',n('done')]]){if(k!=='all'&&!c&&st.filter!==k)continue;chips.append(h('button',{'aria-pressed':st.filter===k,onclick:()=>set({filter:k})},`${label} ${c}`));}
+  root.append(chips);
+  const shown=st.filter==='all'?rows:can.filter(r=>r.st===st.filter);let day=null,ul=null;
+  if(!shown.length)root.append(h('p',{class:'kiji-note'},'当てはまる記事がありません。'));
+  for(const r of shown.slice(0,artShow)){if(r.e.date!==day||!ul){day=r.e.date;ul=h('ul',{class:'kiji'});root.append(h('div',{class:'kday'},day===todayStr()?`今日　${artDate(day)}`:artDate(day)),ul);}ul.append(artRowNode(r));}
+  if(shown.length>artShow)root.append(h('button',{class:'ghost kiji-more',onclick:()=>{artShow+=80;renderHome();}},`さらに表示（残り${shown.length-artShow}本）`));
+  artCheck();
+}
+// on 今日: the newest day's articles, under the day's books
+function artTodayNode(root,rows){if(rows.length){const day=rows[0].e.date,ul=h('ul',{class:'kiji'});
+    root.append(h('div',{class:'kiji-head'},h('h3',null,day===todayStr()?'今日の記事':`${artDate(day)}の記事`),h('button',{onclick:()=>setView('arts')},'記事の棚へ')),ul);
+    for(const r of rows.filter(x=>x.e.date===day).slice(0,8))ul.append(artRowNode(r));}
+  artCheck();}
+function artRow(){const srcs=artSources(),via=LS.get('artVia',''),idx=artIdx||{list:[],at:0},own=LS.get('artSrc',null),hm=t=>{const d=new Date(t);return `${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')}`;},auto=LS.get('artAuto',true)!==false;
+  const note='毎朝の5本を「記事」の棚で読めるようにします。記事は本の冊数にも一日のページ数にも入りません。棚から外すまで残ります。',
+    stat=!srcs.length?'まだつながっていません。自動同期（GitHub）をつなぐか、この端末でハブにトークンでサインインすると始まります。':artMsg&&artMsg!=='nosrc'?`確認できませんでした：${artErr(artMsg)}`:idx.at?`最終確認 ${hm(idx.at)}　一覧 ${idx.list.length}本${via&&ART_VIA[via]?'（'+ART_VIA[via]+'で読み込み）':''}`:'まだ確認していません';
+  const now=h('button',{class:'ghost',onclick:async()=>{now.textContent='確認中…';try{await artRefresh(true);toast('記事の一覧を確認しました');}catch(e){toast('確認できません：'+artErr(e),6500);}renderHome();}},'今すぐ確認');
+  const ahead=h('button',{class:'ghost','aria-pressed':String(auto),title:'新しい記事を先に端末へ取り込み、オフラインでも読めるようにします',onclick:()=>{LS.set('artAuto',!auto);if(!auto)artAhead().catch(()=>{});renderHome();}},auto?'先に取り込む：オン':'先に取り込む：オフ');
+  const repo=h('input',{type:'text',value:own?own.repo:'jorddam/'+ART_REPO,'aria-label':'記事のリポジトリ',autocapitalize:'off',autocomplete:'off'}),tok=h('input',{type:'password',placeholder:'github_pat_…','aria-label':'記事用のGitHubトークン',autocomplete:'off'});
+  const save=h('button',{class:'ghost',onclick:async()=>{if(!repo.value.trim()||!tok.value.trim())return;LS.set('artSrc',{repo:repo.value.trim(),token:tok.value.trim()});LS.set('artVia','own');save.textContent='確認中…';try{await artRefresh(true);toast('記事の一覧を読み込みました');}catch(e){toast('確認できません：'+artErr(e),6500);}renderHome();}},'保存');
+  const drop=own?h('button',{class:'ghost',onclick:()=>{LS.set('artSrc',null);LS.set('artVia','');renderHome();}},'このトークンを消す'):null;
+  return h('div',{class:'row'},h('span',null,'記事（毎朝の5本）',h('small',null,note),h('small',null,stat),
+      h('details',{style:'margin-top:6px'},h('summary',{style:'font-size:.8rem;opacity:.7'},'記事用に別のトークンを使う'),h('small',null,'ふつうは不要です。同期のトークンでもハブのサインインでも読めないときだけ、ハブのデータ用リポジトリを読めるトークンをここに入れます。この端末にだけ保存します。'),h('div',{class:'step',style:'justify-content:flex-start;margin-top:8px'},repo,tok,save,drop))),
+    h('div',{class:'step'},now,ahead));}
+function artStatsNode(){const l=LS.get('artlog',{}),t=todayStr(),f=n=>Math.round(n).toLocaleString();let total=0,mon=0;for(const k in l){total+=l[k];if(k.startsWith(t.slice(0,7)))mon+=l[k];}
+  return total?h('p',{class:'none',style:'margin:14px 0 0;font-size:.84rem'},`記事で読んだ分（上の数字とは別に数えています）　今日 ${f(l[t]||0)}字　今月 ${f(mon)}字　これまで ${f(total)}字`):null;}
 
 /* ---------- reader ---------- */
 const flow=$('#flow'),viewport=$('#viewport'),readerEl=$('#reader');
@@ -1390,12 +1568,12 @@ function placeReadMarks(){
     if(b&&b!==flow&&b.contains(nd)&&!b.querySelector(BLOCKS))b.append(m);else nd.after(m);start=e;from=q+1;}
 }
 function readMarkAt(x,y){const vr=vrect();for(const m of flow.querySelectorAll('.rd')){const r=m.getBoundingClientRect();if(r.width<1||r.right<vr.left||r.left>vr.right||r.bottom<vr.top||r.top>vr.bottom)continue;const px=isV()?6:14,py=isV()?14:6;if(x>=r.left-px&&x<=r.right+px&&y>=r.top-py&&y<=r.bottom+py)return m;}return null;}
-function toggleRead(m){const b=R.book,e=+m.dataset.e,n=e-(+m.dataset.s),log=LS.get('readlog',{});b.read=b.read||{};const c=b.read[R.ch]=b.read[R.ch]||{};
+function toggleRead(m){const b=R.book,e=+m.dataset.e,n=e-(+m.dataset.s),lk=isArt(b.id)?'artlog':'readlog',log=LS.get(lk,{});b.read=b.read||{};const c=b.read[R.ch]=b.read[R.ch]||{};
   if(c[e]){const d=c[e][0];log[d]=Math.max(0,(log[d]||0)-c[e][1]);if(!log[d])delete log[d];{b.unread=b.unread||{};(b.unread[R.ch]=b.unread[R.ch]||{})[e]=tick(markTs(c[e]));}delete c[e];if(!Object.keys(c).length)delete b.read[R.ch];m.setAttribute('aria-pressed','false');for(const x of m.blocks||[])x.classList.remove('rd-done');}
   else{const d=todayStr();c[e]=[d,n,tick(((b.unread||{})[R.ch]||{})[e])];log[d]=(log[d]||0)+n;
     {const m=lastMark(b),len=b.chapters[m.ch]?b.chapters[m.ch].chars:0,r=len&&m.off>=len-1&&m.ch<b.chapters.length-1?{ch:m.ch+1,off:0}:{ch:m.ch,off:m.off};b.pos={ch:r.ch,off:r.off};b.progress=fracAt(b,r.ch,r.off);b.posAt=tick(Math.max(b.posAt||0,m.t));remember(b);R.anchor={ch:R.ch};R.moved=false;if(b.progress>=1)b.status='done';else if(b.status!=='reading')b.status='reading';}m.setAttribute('aria-pressed','true');for(const x of m.blocks||[])x.classList.add('rd-done');}
   quizCount(R.ch,+m.dataset.s,e,!!c[e],e>=R.text.length);
-  LS.set('readlog',log);DB.put('books',b).catch(()=>{});closeDict();}
+  LS.set(lk,log);DB.put('books',b).catch(()=>{});closeDict();}
 function quizStatsNode(){const l=LS.get('quizlog',{}),keys=Object.keys(QTYPES).filter(k=>l[k]&&l[k][1]);if(!keys.length)return null;const box=h('div',{class:'qstats'},h('h3',null,'読解クイズ　問題の種類ごとの正答率'));
   for(const k of Object.keys(QTYPES)){const c=l[k]||[0,0],pc=c[1]?Math.round(c[0]/c[1]*100):0;box.append(h('div',{class:'qrow'},h('span',null,QTYPES[k]),h('span',{class:'bar'},c[1]?h('i',{style:`width:${pc}%`}):null),h('span',{class:'num'},c[1]?`${pc}%　${c[0]}/${c[1]}`:'—')));}
   return box;}
@@ -1409,11 +1587,12 @@ function showStats(){const log=readByDay(),t=todayStr(),day=k=>{const d=new Date
     h('div',{class:'stats'},total?null:h('p',{class:'none'},'まだ記録がありません。本文の段落の終わりに出る「読んだ」を押すと、その分がここに積み上がります。'),
       h('dl',null,...cell('今日',f(log[t]||0)+'字',pg(log[t]||0)),...cell('この7日間',f(week)+'字',pg(week)),...cell('今月',f(mon)+'字',pg(mon)),...cell('今年',f(yr)+'字',pg(yr)),...cell('これまで',f(total)+'字',pg(total)),...cell('続けて読んだ日',streak+'日',days?`読んだ日 ${days}日・平均 ${f(total/days)}字`:'')),
       heatNode(log),
+      artStatsNode(),
       quizStatsNode(),
       h('h3',null,'この30日間'),h('div',{class:'bars'},...last.map((n,i)=>h('i',n?{style:`height:${Math.max(3,n/mx*100)}%`,title:`${day(29-i)}　${f(n)}字`}:{'data-z':'',title:day(29-i)}))),
       h('div',{class:'axis'},h('span',null,day(29).slice(5).replace('-','/')),h('span',null,'今日'))));
   document.body.append(box);}
-function addLog(chars){const log=LS.get('log',{}),k=todayStr();log[k]=(log[k]||0)+chars;LS.set('log',log);}
+function addLog(chars){if(R.book&&isArt(R.book.id))return;const log=LS.get('log',{}),k=todayStr();log[k]=(log[k]||0)+chars;LS.set('log',log);}
 function next(){if(S.scroll){const p=R.pages[0];if(p.e>=R.extent-2){if(R.ch<R.book.chapters.length-1)loadChapter(R.ch+1,{off:0});}else scrollToC(p.s+R.B*.85);return;}
   if(R.page<R.pages.length-1){R.pend=R.g;R.moved=true;show(R.page+1);}else if(R.ch<R.book.chapters.length-1){R.pend=R.g;loadChapter(R.ch+1,{off:0});}}
 function prev(){if(S.scroll){const p=R.pages[0];if(p.s<=1){if(R.ch>0)loadChapter(R.ch-1,{end:true});}else scrollToC(p.s-R.B*.85);return;}
@@ -2521,6 +2700,7 @@ addEventListener('pageshow',e=>{if(e.persisted)checkUpdate();});
   await renderHome();
   {const oid=LS.get('openId','');if(oid){LS.set('openId','');plog('アプリが再起動された（本を開いたままだった）');try{if(await DB.get('books',oid))await openBook(oid);}catch(e){}}}
   if(syncCfg()){syncQuiet();loadShelves().catch(()=>{});}
+  Promise.resolve(syncRun).catch(()=>{}).then(()=>artCheck()); // the sync record first (it says what was taken off and where each article was left), then the article list
   try{if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});}catch(e){}
   setTimeout(checkUpdate,4000);
   window.__ready=true;})();
