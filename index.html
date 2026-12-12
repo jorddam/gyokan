@@ -137,9 +137,9 @@ body.drag #home{outline:2px dashed var(--accent);outline-offset:-14px}
 #home.hubon{height:100%;min-height:0;max-width:none;display:flex;flex-direction:column;overflow:hidden;padding:calc(var(--sat) + 10px) 0 0}
 #home.hubon .bar{margin:0 0 8px;padding:0 calc(var(--sar) + 16px) 0 calc(var(--sal) + 16px);flex:none}
 #home.hubon #view{display:none}
-#hub{flex:1;min-height:0;position:relative;background:#111}
-#hub iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:block;background:#111;color-scheme:dark}
-#hub .off{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;color:var(--mute)}
+#hub,#video{flex:1;min-height:0;position:relative;background:#111}
+#hub iframe,#video iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:block;background:#111;color-scheme:dark}
+#hub .off,#video .off{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;color:var(--mute)}
 .tabs button{padding:8px 14px;font-size:.98rem;color:var(--mute);border-bottom:2px solid transparent;border-radius:2px}
 .tabs button[aria-current=true]{color:var(--ink);font-weight:600;border-bottom-color:var(--accent)}
 .simple{display:flex;align-items:center;gap:9px;font-size:.84rem;color:var(--mute);cursor:pointer;white-space:nowrap;align-self:center}
@@ -449,12 +449,13 @@ body.drag #home{outline:2px dashed var(--accent);outline-offset:-14px}
   <div class="bar">
     <h1 class="mark">行間</h1>
     <nav class="tabs" aria-label="画面">
-      <button data-view="today">今日</button><button data-view="shelf">本棚</button><button data-view="arts">記事</button><button data-view="vocab">単語</button><button data-view="quotes">書き抜き</button><button data-view="hub">ハブ</button><button data-view="settings">設定</button>
+      <button data-view="today">今日</button><button data-view="shelf">本棚</button><button data-view="arts">記事</button><button data-view="vocab">単語</button><button data-view="quotes">書き抜き</button><button data-view="video">動画</button><button data-view="hub">ハブ</button><button data-view="settings">設定</button>
     </nav>
     <button class="add" id="addBtn">本を追加</button>
   </div>
   <div id="view"></div>
   <div id="hub" hidden></div>
+  <div id="video" hidden></div>
   <input type="file" id="file" accept=".epub,application/epub+zip" multiple hidden>
   <input type="file" id="backupFile" accept=".json,application/json" hidden>
   <input type="file" id="knownFile" accept=".txt,.csv,.json,text/plain,application/json" hidden>
@@ -718,20 +719,30 @@ const HUB_URL='https://jorddam.github.io/jphub/';
 // The hub is the live site itself, shown in a frame. Nothing is passed into it and nothing is read from the frame; it keeps its own sign-in.
 // (One thing is shared outside the frame: the 記事 shelf may use the hub's saved sign-in on this device to read the hub's own data repository. See artSources.)
 // The frame is made once and kept, so going to another tab and back does not reload it. Pressing ハブ again while on it goes back to the hub's first page.
-let hubFrame=null,hubMsg=null;
-function hubLoad(again){const box=$('#hub');if(navigator.onLine===false){if(hubFrame){hubFrame.remove();hubFrame=null;}
-    if(!hubMsg){hubMsg=h('div',{class:'off'},h('p',null,'ハブはオフラインでは開けません。'),h('p',{style:'font-size:.85rem'},'通信がつながると、ここに表示されます。'),h('button',{class:'ghost',onclick:()=>hubLoad(true)},'もう一度試す'));box.append(hubMsg);}return;}
-  if(hubMsg){hubMsg.remove();hubMsg=null;}
-  if(!hubFrame){hubFrame=h('iframe',{src:HUB_URL,title:'日本語メディアハブ',referrerpolicy:'no-referrer',allow:'clipboard-write'});box.append(hubFrame);}else if(again)hubFrame.src=HUB_URL;}
-function showHub(on,again){$('#home').classList.toggle('hubon',on);$('#hub').hidden=!on;if(on)hubLoad(again);}
-addEventListener('online',()=>{if(view==='hub'&&hubMsg)hubLoad();});addEventListener('offline',()=>{if(view==='hub'&&!hubFrame)hubLoad();});
-function setView(v){const again=v==='hub'&&view==='hub';view=v;LS.set('view',v);if(again){showHub(true,true);return Promise.resolve();}return renderHome();}
+// 動画 is the video study player (Kikitori, jorddam/kikitori, folder v2): another page of this same site, shown in a frame in the same way.
+// It is told it is embedded (?embed=1) so it wears this app's dark colours and drops its own title. It reads this app's dictionary files and
+// known-word list by itself; nothing is passed into the frame except one message, 'kikitori:pause', sent when its tab is left so a video
+// does not go on playing unseen. Pressing 動画 again while on it goes back to its library without reloading it.
+const VIDEO_URL='https://jorddam.github.io/kikitori/v2/?embed=1';
+const FRAMES={
+  hub:{url:HUB_URL,title:'日本語メディアハブ',off:'ハブはオフラインでは開けません。',attrs:{referrerpolicy:'no-referrer',allow:'clipboard-write'}},
+  video:{url:VIDEO_URL,title:'動画で聞き取り',off:'動画はオフラインでは開けません。',attrs:{allow:'autoplay; fullscreen; encrypted-media; picture-in-picture; clipboard-write',allowfullscreen:''},
+    home:f=>{try{f.contentWindow.location.hash='#/';}catch(e){f.src=VIDEO_URL;}},leave:f=>{try{f.contentWindow.postMessage('kikitori:pause',location.origin);}catch(e){}}}};
+const frames={},frameMsgs={};
+function frameLoad(k,again){const F=FRAMES[k],box=$('#'+k);if(navigator.onLine===false){if(frames[k]){frames[k].remove();delete frames[k];}
+    if(!frameMsgs[k]){frameMsgs[k]=h('div',{class:'off'},h('p',null,F.off),h('p',{style:'font-size:.85rem'},'通信がつながると、ここに表示されます。'),h('button',{class:'ghost',onclick:()=>frameLoad(k,true)},'もう一度試す'));box.append(frameMsgs[k]);}return;}
+  if(frameMsgs[k]){frameMsgs[k].remove();delete frameMsgs[k];}
+  if(!frames[k]){frames[k]=h('iframe',{src:F.url,title:F.title,...F.attrs});box.append(frames[k]);}else if(again){if(F.home)F.home(frames[k]);else frames[k].src=F.url;}}
+function showFrames(v,again){const on=v in FRAMES;$('#home').classList.toggle('hubon',on);
+  for(const k in FRAMES){const box=$('#'+k),mine=k===v;if(!mine&&!box.hidden&&frames[k]&&FRAMES[k].leave)FRAMES[k].leave(frames[k]);box.hidden=!mine;if(mine)frameLoad(k,again);}}
+addEventListener('online',()=>{if(view in FRAMES&&frameMsgs[view])frameLoad(view);});addEventListener('offline',()=>{if(view in FRAMES&&!frames[view])frameLoad(view);});
+function setView(v){const again=v in FRAMES&&view===v;view=v;LS.set('view',v);if(again){showFrames(v,true);return Promise.resolve();}return renderHome();}
 async function renderHome(){
   const books=await DB.all('books');for(const b of books)if(!b.status)b.status=b.opened?'reading':'queue';
   if(S.simple&&view==='today')view='shelf';
   for(const t of document.querySelectorAll('.tabs button')){t.setAttribute('aria-current',t.dataset.view===view);t.hidden=S.simple&&t.dataset.view==='today';}
   $('#addBtn').hidden=view!=='shelf'||!books.length;
-  showHub(view==='hub');if(view==='hub')return; // the hub is not redrawn by background refreshes
+  showFrames(view);if(view in FRAMES)return; // the hub and 動画 are not redrawn by background refreshes
   const kiji=view==='arts'||view==='today'?await artRows().catch(()=>[]):null; // gathered before the page is cleared: nothing below waits, so overlapping redraws cannot draw a section twice
   const root=$('#view');root.textContent='';
   if(view==='shelf')renderShelf(root,books);else if(view==='arts')renderArts(root,kiji);else if(view==='vocab')await renderVocab(root);else if(view==='quotes')await renderQuotes(root,books.concat(await artsAll()));else if(view==='settings')renderSettings(root);else{renderToday(root,books);try{artTodayNode(root,kiji);}catch(e){}}
