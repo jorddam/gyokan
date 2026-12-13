@@ -137,9 +137,9 @@ body.drag #home{outline:2px dashed var(--accent);outline-offset:-14px}
 #home.hubon{height:100%;min-height:0;max-width:none;display:flex;flex-direction:column;overflow:hidden;padding:calc(var(--sat) + 10px) 0 0}
 #home.hubon .bar{margin:0 0 8px;padding:0 calc(var(--sar) + 16px) 0 calc(var(--sal) + 16px);flex:none}
 #home.hubon #view{display:none}
-#hub,#video{flex:1;min-height:0;position:relative;background:#111}
-#hub iframe,#video iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:block;background:#111;color-scheme:dark}
-#hub .off,#video .off{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;color:var(--mute)}
+#hub,#video,#arts{flex:1;min-height:0;position:relative;background:#111}
+#hub iframe,#video iframe,#arts iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:block;background:#111;color-scheme:dark}
+#hub .off,#video .off,#arts .off{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;color:var(--mute)}
 .tabs button{padding:8px 14px;font-size:.98rem;color:var(--mute);border-bottom:2px solid transparent;border-radius:2px}
 .tabs button[aria-current=true]{color:var(--ink);font-weight:600;border-bottom-color:var(--accent)}
 .simple{display:flex;align-items:center;gap:9px;font-size:.84rem;color:var(--mute);cursor:pointer;white-space:nowrap;align-self:center}
@@ -456,6 +456,7 @@ body.drag #home{outline:2px dashed var(--accent);outline-offset:-14px}
   <div id="view"></div>
   <div id="hub" hidden></div>
   <div id="video" hidden></div>
+  <div id="arts" hidden></div>
   <input type="file" id="file" accept=".epub,application/epub+zip" multiple hidden>
   <input type="file" id="backupFile" accept=".json,application/json" hidden>
   <input type="file" id="knownFile" accept=".txt,.csv,.json,text/plain,application/json" hidden>
@@ -693,7 +694,7 @@ async function importEpub(file,art){
 }
 
 /* ---------- home: today, shelf, vocab, settings ---------- */
-const BUILD=60;
+const BUILD=61;
 function plog(msg){try{const a=LS.get('posLog',[]),d=new Date();a.push(`${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')}:${String(d.getSeconds()).padStart(2,'0')} ${msg}`);LS.set('posLog',a.slice(-120));}catch(e){}}
 const pc1=x=>(x*100).toFixed(1)+'%';
 function slog(msg){try{const a=LS.get('syncLog',[]),d=new Date();a.push(`${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')} ${msg}`);LS.set('syncLog',a.slice(-90));}catch(e){}} // shown in settings and sent with the sync record, so devices on different versions can be told apart
@@ -724,8 +725,13 @@ const HUB_URL='https://jorddam.github.io/jphub/';
 // known-word list by itself; nothing is passed into the frame except one message, 'kikitori:pause', sent when its tab is left so a video
 // does not go on playing unseen. Pressing 動画 again while on it goes back to its library without reloading it.
 const VIDEO_URL='https://jorddam.github.io/kikitori/v2/?embed=1';
+// 記事 is the hub's own articles page (今日の5本, with the full history), shown in a frame like the hub itself: the hub signs in by itself
+// (passphrase or token), nothing is passed in or read out, and an article opens as an ordinary web page. Pressing 記事 again reloads the list.
+// (The shelf that kept a reading copy of each article inside this app is switched off; see ART_NATIVE.)
+const ARTS_URL=HUB_URL+'articles/';
 const FRAMES={
   hub:{url:HUB_URL,title:'日本語メディアハブ',off:'ハブはオフラインでは開けません。',attrs:{referrerpolicy:'no-referrer',allow:'clipboard-write'}},
+  arts:{url:ARTS_URL,title:'今日の5本',off:'記事はオフラインでは開けません。',attrs:{referrerpolicy:'no-referrer',allow:'clipboard-write'}},
   video:{url:VIDEO_URL,title:'動画で聞き取り',off:'動画はオフラインでは開けません。',attrs:{allow:'autoplay; fullscreen; encrypted-media; picture-in-picture; clipboard-write',allowfullscreen:''},
     home:f=>{try{f.contentWindow.location.hash='#/';}catch(e){f.src=VIDEO_URL;}},leave:f=>{try{f.contentWindow.postMessage('kikitori:pause',location.origin);}catch(e){}}}};
 const frames={},frameMsgs={};
@@ -1180,7 +1186,7 @@ function renderSettings(root){
     (()=>{const cur=S.awake===false?'off':S.awake==='video'?'video':'on',mk=(k,v,t)=>h('button',{class:'ghost','aria-pressed':String(cur===k),onclick:()=>{S.awake=v;saveSettings();Wake.poke();renderHome();}},t);
       return h('div',{class:'row'},h('span',null,'読書中は画面を暗くしない',h('small',null,'本を開いている間、画面が暗くなったりロックされたりしないようにします。15分さわらないと解除されます。「強め」は、通常の方法が断られたとき（省電力モードなど）に無音の小さな動画を流して画面を保ちます。ほかのアプリの音楽が止まることがあります。'),h('small',null,'この端末：'+Wake.report())),h('div',{class:'step'},mk('on',true,'オン'),mk('video','video','強め'),mk('off',false,'オフ')));})(),
     syncRow(),
-    artRow(),
+    ART_NATIVE?artRow():null,
     (()=>{const mk=(v,t)=>h('button',{class:'ghost','aria-pressed':String((S.resume==='mark'?'mark':'page')===v),onclick:()=>{S.resume=v;saveSettings();renderHome();}},t);
       return h('div',{class:'row'},h('span',null,'本を開く場所',h('small',null,'「読んでいた所」は、最後に読んでいた場所（その後に「読んだ」印を押していれば、その印のすぐ後）から始めます。「読んだの続き」は、いつも最後の印のすぐ後から始めます。'),h('details',{style:'margin-top:6px'},h('summary',{style:'font-size:.8rem;opacity:.7'},'位置の記録を見る'),h('pre',{style:'font:inherit;font-size:.72rem;line-height:1.5;white-space:pre-wrap;opacity:.8;max-height:40vh;overflow:auto;user-select:text;-webkit-user-select:text'},LS.get('posLog',[]).slice().reverse().join('\n')||'まだ記録はありません'))),h('div',{class:'step'},mk('page','読んでいた所'),mk('mark','「読んだ」の続き')));})(),
     h('div',{class:'row'},h('span',null,'読書の記録',h('small',null,S.simple?'本文の「読んだ」を押した分の合計です。':'本文の「読んだ」を押した分の合計です。ページの目標もこの数で進みます。')),h('div',{class:'step'},h('button',{class:'ghost',onclick:showStats},'見る'))),
@@ -1204,6 +1210,7 @@ addEventListener('drop',e=>{e.preventDefault();document.body.classList.remove('d
    ahead of time, so they can be read offline) and opens it in the same reader as a book. An article stays until it is taken off the shelf here.
    Where each article was left, its 「読んだ」 marks and what was taken off travel in the sync record under "arts"; the copies themselves
    are fetched by each device from the data repository. Article reading is counted in its own log (artlog), apart from the book page goals. */
+const ART_NATIVE=false; // off since build 61: 記事 shows the hub's articles page instead, and no reading copies are fetched. The code below is kept so that copies already on a device, their marks and the sync record stay readable.
 const ART_REF='reader',ART_REPO='jphub-data',ART_AHEAD=3; // ART_AHEAD: days of new articles fetched ahead of time
 async function quietPut(s,v){const was=syncApplying;syncApplying=true;const w=DB.put(s,v);syncApplying=was;await w;} // saved without counting as a change to send
 async function quietDel(s,id){const was=syncApplying;syncApplying=true;const w=DB.del(s,id);syncApplying=was;await w;}
@@ -1232,7 +1239,7 @@ function artClean(d){const out=[],seen=new Set();for(const a of (d&&Array.isArra
     out.push({id:a.id,date:/^\d{4}-\d{2}-\d{2}$/.test(a.date||'')?a.date:'',title:String(a.title||'').slice(0,200)||'（無題）',source:String(a.source||'').slice(0,60),author:String(a.author||'').slice(0,60),url,file,bytes:+a.bytes||0,chars:+a.chars||0,pages:+a.pages||0,pics:+a.pics||0,partial:!!a.partial});}
   return out.sort((x,y)=>x.date<y.date?1:x.date>y.date?-1:0);}
 // look for new articles: at most every ten minutes unless asked. Resolves true when the list changed.
-function artRefresh(force){if(artRun)return artRun;if(!force&&Date.now()-artAt<600000)return Promise.resolve(false);
+function artRefresh(force){if(!ART_NATIVE)return Promise.resolve(false);if(artRun)return artRun;if(!force&&Date.now()-artAt<600000)return Promise.resolve(false);
   if(!artSources().length){artMsg='nosrc';return Promise.resolve(false);}if(navigator.onLine===false)return Promise.resolve(false);
   artAt=Date.now();return artRun=(async()=>{try{const idx=await artIndex(),r=await artGet('index.json',idx.etag&&idx.list.length?{'If-None-Match':idx.etag}:null);let ch=false;
       if(r.status!==304){const list=artClean(JSON.parse(await r.text()));ch=JSON.stringify(list)!==JSON.stringify(idx.list);idx.list=list;idx.etag=r.headers.get('etag')||'';}
@@ -1252,7 +1259,7 @@ function artFetch(e){if(artBusy.has(e.id))return artBusy.get(e.id);
   artBusy.set(e.id,p);return p;}
 // the newest articles are fetched ahead of time: the last few days, and always the newest day on the list
 let artGetting=false;
-async function artAhead(){if(artGetting||LS.get('artAuto',true)===false||navigator.onLine===false)return;artGetting=true;
+async function artAhead(){if(!ART_NATIVE||artGetting||LS.get('artAuto',true)===false||navigator.onLine===false)return;artGetting=true;
   try{const idx=await artIndex(),gone=LS.get('artGone',{}),have=new Set((await artsAll()).map(b=>b.id)),d=new Date();d.setDate(d.getDate()-ART_AHEAD);
     const since=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`,newest=(idx.list[0]||{}).date||'';let n=0;
     for(const e of idx.list){if(!e.file||gone[e.id]||LS.get('artGone',{})[e.id]||have.has(e.id)||(e.date<since&&e.date!==newest))continue;if(n>=20)break;
@@ -1326,7 +1333,7 @@ function renderArts(root,rows){
   artCheck();
 }
 // on 今日: the newest day's articles, under the day's books
-function artTodayNode(root,rows){if(rows.length){const day=rows[0].e.date,ul=h('ul',{class:'kiji'});
+function artTodayNode(root,rows){if(!ART_NATIVE)return;if(rows.length){const day=rows[0].e.date,ul=h('ul',{class:'kiji'});
     root.append(h('div',{class:'kiji-head'},h('h3',null,day===todayStr()?'今日の記事':`${artDate(day)}の記事`),h('button',{onclick:()=>setView('arts')},'記事の棚へ')),ul);
     for(const r of rows.filter(x=>x.e.date===day).slice(0,8))ul.append(artRowNode(r));}
   artCheck();}
