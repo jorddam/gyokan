@@ -140,9 +140,9 @@ body.drag #home{outline:2px dashed var(--accent);outline-offset:-14px}
 #home.hubon #view{display:none}
 #kyo{flex:1;min-height:0;position:relative;background:#14161a}
 #kyo iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:block;background:#14161a;color-scheme:dark}
-#hub,#video,#arts{flex:1;min-height:0;position:relative;background:#111}
-#hub iframe,#video iframe,#arts iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:block;background:#111;color-scheme:dark}
-#hub .off,#video .off,#arts .off{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;color:var(--mute)}
+#hub,#video,#arts,#games{flex:1;min-height:0;position:relative;background:#111}
+#hub iframe,#video iframe,#arts iframe,#games iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:block;background:#111;color-scheme:dark}
+#hub .off,#video .off,#arts .off,#games .off{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;color:var(--mute)}
 .tabs button{padding:8px 14px;font-size:.98rem;color:var(--mute);border-bottom:2px solid transparent;border-radius:2px}
 .tabs button[aria-current=true]{color:var(--ink);font-weight:600;border-bottom-color:var(--accent)}
 .simple{display:flex;align-items:center;gap:9px;font-size:.84rem;color:var(--mute);cursor:pointer;white-space:nowrap;align-self:center}
@@ -456,7 +456,7 @@ body.drag #home{outline:2px dashed var(--accent);outline-offset:-14px}
   <div class="bar">
     <h1 class="mark">行間</h1>
     <nav class="tabs" aria-label="画面">
-      <button data-view="today">今日</button><button data-view="shelf">本棚</button><button data-view="arts">記事</button><button data-view="vocab">単語</button><button data-view="quotes">書き抜き</button><button data-view="video">動画</button><button data-view="hub">ハブ</button><button data-view="settings">設定</button>
+      <button data-view="today">今日</button><button data-view="shelf">本棚</button><button data-view="arts">記事</button><button data-view="quotes">書き抜き</button><button data-view="video">動画</button><button data-view="games">ゲーム</button><button data-view="hub">ハブ</button><button data-view="settings">設定</button>
     </nav>
     <button class="add" id="addBtn">本を追加</button>
   </div>
@@ -464,6 +464,7 @@ body.drag #home{outline:2px dashed var(--accent);outline-offset:-14px}
   <div id="hub" hidden></div>
   <div id="video" hidden></div>
   <div id="arts" hidden></div>
+  <div id="games" hidden></div>
   <div id="kyo" hidden></div>
   <input type="file" id="file" accept=".epub,application/epub+zip" multiple hidden>
   <input type="file" id="backupFile" accept=".json,application/json" hidden>
@@ -702,7 +703,7 @@ async function importEpub(file,art){
 }
 
 /* ---------- home: today, shelf, vocab, settings ---------- */
-const BUILD=65;
+const BUILD=66;
 function plog(msg){try{const a=LS.get('posLog',[]),d=new Date();a.push(`${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')}:${String(d.getSeconds()).padStart(2,'0')} ${msg}`);LS.set('posLog',a.slice(-120));}catch(e){}}
 const pc1=x=>(x*100).toFixed(1)+'%';
 function slog(msg){try{const a=LS.get('syncLog',[]),d=new Date();a.push(`${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')} ${msg}`);LS.set('syncLog',a.slice(-90));}catch(e){}} // shown in settings and sent with the sync record, so devices on different versions can be told apart
@@ -737,9 +738,12 @@ const VIDEO_URL='https://jorddam.github.io/kikitori/v2/?embed=1';
 // (passphrase or token), nothing is passed in or read out, and an article opens as an ordinary web page. Pressing 記事 again reloads the list.
 // (The shelf that kept a reading copy of each article inside this app is switched off; see ART_NATIVE.)
 const ARTS_URL=HUB_URL+'articles/';
+// ゲーム is the hub's library opened on its games (the game picker: what is being played, levels, filters), in a frame like 記事. Pressing ゲーム again goes back to the list.
+const GAMES_URL=HUB_URL+'library/?t=games';
 const FRAMES={
   hub:{url:HUB_URL,title:'日本語メディアハブ',off:'ハブはオフラインでは開けません。',attrs:{referrerpolicy:'no-referrer',allow:'clipboard-write'}},
   arts:{url:ARTS_URL,title:'今日の5本',off:'記事はオフラインでは開けません。',attrs:{referrerpolicy:'no-referrer',allow:'clipboard-write'}},
+  games:{url:GAMES_URL,title:'ゲーム',off:'ゲームはオフラインでは開けません。',attrs:{referrerpolicy:'no-referrer',allow:'clipboard-write'}},
   video:{url:VIDEO_URL,title:'動画で聞き取り',off:'動画はオフラインでは開けません。',attrs:{allow:'autoplay; fullscreen; encrypted-media; picture-in-picture; clipboard-write',allowfullscreen:''},
     home:f=>{try{f.contentWindow.location.hash='#/';}catch(e){f.src=VIDEO_URL;}},leave:f=>{try{f.contentWindow.postMessage('kikitori:pause',location.origin);}catch(e){}}}};
 const frames={},frameMsgs={};
@@ -789,13 +793,14 @@ addEventListener('message',e=>{if(e.origin!==location.origin||!kyoFrame||e.sourc
   else if(m.type==='dandori:open-book')DB.all('books').then(bs=>{const b=bs.find(x=>x.id===m.id)||(m.sig&&bs.find(x=>sameBook(x,m.sig)));if(b)openBook(b.id);else toast('この本はこの端末の本棚にありません');});
   else if(m.type==='dandori:open-video'&&typeof m.hash==='string'&&/^#\/(play|watch)\/[\w-]+$/.test(m.hash)){const had=!!frames.video; // a task for a video: show 動画 at that video
     setView('video').then(()=>{const f=frames.video;if(!f)return;if(had){try{f.contentWindow.location.hash=m.hash;}catch(e){f.src=VIDEO_URL+m.hash;}}else f.src=VIDEO_URL+m.hash;});}
+  else if(m.type==='dandori:open-game'&&typeof m.url==='string'&&m.url.startsWith(HUB_URL+'library/?')&&m.url.length<400){setView('games').then(()=>{const f=frames.games;if(f)f.src=m.url;});}
   else if(m.type==='dandori:replan')DB.all('books').then(b=>{makePlan(b);renderHome();});
   else if(m.type==='dandori:shelf')setView('shelf');});
 function setView(v){const again=v in FRAMES&&view===v;view=v;LS.set('view',v);if(again){showFrames(v,true);return Promise.resolve();}return renderHome();}
 async function renderHome(){
   const books=await DB.all('books');for(const b of books)if(!b.status)b.status=b.opened?'reading':'queue';
   if(S.simple&&view==='today')view='shelf';
-  for(const t of document.querySelectorAll('.tabs button')){t.setAttribute('aria-current',t.dataset.view===view);t.hidden=S.simple&&t.dataset.view==='today';}
+  for(const t of document.querySelectorAll('.tabs button')){t.setAttribute('aria-current',t.dataset.view===view||(view==='vocab'&&t.dataset.view==='settings'));t.hidden=S.simple&&t.dataset.view==='today';}
   $('#addBtn').hidden=view!=='shelf'||!books.length;
   showFrames(view);if(view==='today'&&kyoReady&&kyoOn())$('#home').classList.add('hubon');else $('#kyo').hidden=true;
   if(view in FRAMES)return; // the hub and 動画 are not redrawn by background refreshes
@@ -1239,6 +1244,7 @@ function keyRow(){const has=!!LS.get('key',''),inp=h('input',{type:'password',pl
 function renderSettings(root){
   const out=h('output',null,String(S.pages)),bump=n=>{S.pages=clamp(S.pages+n,3,60);saveSettings();out.textContent=S.pages;};
   root.append(h('div',{class:'vhead'},h('div',null,h('h2',null,'設定'),h('small',{style:'opacity:.6'},`版 ${BUILD}`))),h('div',{class:'set'},
+    h('div',{class:'row'},h('span',null,'単語帳',h('small',null,'保存した単語と、その日の復習。')),h('div',{class:'step'},h('button',{class:'ghost',onclick:()=>setView('vocab')},'単語帳を開く'))),
     S.simple?null:h('div',{class:'row'},h('span',null,'一日のページ数',h('small',null,'1ページは600字。読書中の本に順番に割り振ります。月と年の目標もこの数から決まります。')),h('div',{class:'step'},h('button',{'aria-label':'減らす',onclick:()=>bump(-1)},'−'),out,h('button',{'aria-label':'増やす',onclick:()=>bump(1)},'＋'))),
     h('div',{class:'row'},h('span',null,'バックアップ',h('small',null,'読書位置・単語帳・設定を一つのファイルにします。本はEPUBから入れ直します。')),h('div',{class:'step'},h('button',{class:'ghost',onclick:exportBackup},'書き出す'),h('button',{class:'ghost',onclick:()=>$('#backupFile').click()},'読み込む'))),
     knownRow(),
