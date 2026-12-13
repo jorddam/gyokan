@@ -703,7 +703,7 @@ async function importEpub(file,art){
 }
 
 /* ---------- home: today, shelf, vocab, settings ---------- */
-const BUILD=66;
+const BUILD=67;
 function plog(msg){try{const a=LS.get('posLog',[]),d=new Date();a.push(`${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')}:${String(d.getSeconds()).padStart(2,'0')} ${msg}`);LS.set('posLog',a.slice(-120));}catch(e){}}
 const pc1=x=>(x*100).toFixed(1)+'%';
 function slog(msg){try{const a=LS.get('syncLog',[]),d=new Date();a.push(`${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')} ${msg}`);LS.set('syncLog',a.slice(-90));}catch(e){}} // shown in settings and sent with the sync record, so devices on different versions can be told apart
@@ -742,8 +742,9 @@ const ARTS_URL=HUB_URL+'articles/';
 const GAMES_URL=HUB_URL+'library/?t=games';
 const FRAMES={
   hub:{url:HUB_URL,title:'日本語メディアハブ',off:'ハブはオフラインでは開けません。',attrs:{referrerpolicy:'no-referrer',allow:'clipboard-write'}},
-  arts:{url:ARTS_URL,title:'今日の5本',off:'記事はオフラインでは開けません。',attrs:{referrerpolicy:'no-referrer',allow:'clipboard-write'}},
-  games:{url:GAMES_URL,title:'ゲーム',off:'ゲームはオフラインでは開けません。',attrs:{referrerpolicy:'no-referrer',allow:'clipboard-write'}},
+  // (these two frames are named: the hub leaves out its own title and page links in a frame called gyokan-tab, since this app's tab bar is right above)
+  arts:{url:ARTS_URL,title:'今日の5本',off:'記事はオフラインでは開けません。',attrs:{name:'gyokan-tab',referrerpolicy:'no-referrer',allow:'clipboard-write'}},
+  games:{url:GAMES_URL,title:'ゲーム',off:'ゲームはオフラインでは開けません。',attrs:{name:'gyokan-tab',referrerpolicy:'no-referrer',allow:'clipboard-write'}},
   video:{url:VIDEO_URL,title:'動画で聞き取り',off:'動画はオフラインでは開けません。',attrs:{allow:'autoplay; fullscreen; encrypted-media; picture-in-picture; clipboard-write',allowfullscreen:''},
     home:f=>{try{f.contentWindow.location.hash='#/';}catch(e){f.src=VIDEO_URL;}},leave:f=>{try{f.contentWindow.postMessage('kikitori:pause',location.origin);}catch(e){}}}};
 const frames={},frameMsgs={};
