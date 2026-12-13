@@ -9,6 +9,8 @@ A personal Japanese ebook reader that runs in the browser. Open `index.html` thr
 - `kuromoji.js`, `kuromoji.*.bin` – Japanese word splitting
 - `kanji.bin` – kanji readings and meanings
 - `jmdict.*.bin` – the offline dictionary
+- `examples.*.bin` – example sentences for the dictionary
+- `paper4k.*.bin`, `paper2k.*.bin` – the paper textures of paper mode, at two sizes (sheets 1, 6, 7, 8 and 9)
 
 ## Credits and licences
 
