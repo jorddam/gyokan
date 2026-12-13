@@ -454,6 +454,7 @@ body.drag #home{outline:2px dashed var(--accent);outline-offset:-14px}
   <header id="rtop" class="chrome">
     <button id="back">‹ 本棚</button>
     <div id="rtitle"></div>
+    <button id="webBtn" hidden>Safariで開く ↗</button>
     <button id="pplBtn">人物</button>
     <button id="notesBtn">ノート</button>
     <button id="tocBtn">目次</button>
@@ -501,15 +502,19 @@ function addIcons(root){for(const lab of root.querySelectorAll('.row > span:firs
 const PAGE_CHARS=600; // one "page" = 600 characters, independent of font size
 
 /* ---------- storage ---------- */
+// An article opened from 記事 is read with the book reader, but it is not a book: its record is kept in the kv store under an id that
+// starts with "art-". DB.get/put/del('books', …) find it there by that id; DB.all('books') is books only, so the shelf, the daily plan,
+// the book count, the backup's book list and the book files in the sync repository never see an article.
+const isArt=id=>typeof id==='string'&&id.startsWith('art-');
 const DB={db:null,mem:{books:new Map(),content:new Map(),vocab:new Map(),ink:new Map(),notes:new Map(),quotes:new Map(),kv:new Map()},
   async open(){try{this.db=await new Promise((res,rej)=>{const r=indexedDB.open('gyokan',6);r.onupgradeneeded=()=>{for(const n of ['books','content','vocab','ink','notes','quotes','kv'])if(!r.result.objectStoreNames.contains(n))r.result.createObjectStore(n,{keyPath:'id'});};r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);r.onblocked=()=>rej(new Error('blocked'));});}catch(e){this.db=null;}
     try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist().catch(()=>{});}catch(e){}},
   run(store,mode,fn){if(!this.db)return Promise.resolve(fn(null));return new Promise((res,rej)=>{let out;try{const tx=this.db.transaction(store,mode);const rq=fn(tx.objectStore(store));if(rq)rq.onsuccess=()=>{out=rq.result;};tx.oncomplete=()=>res(out);tx.onerror=tx.onabort=()=>rej(tx.error);}catch(e){rej(e);}});},
-  get(s,id){return this.run(s,'readonly',o=>o?o.get(id):null).then(v=>this.db?v:this.mem[s].get(id));},
+  get(s,id){if(s==='books'&&isArt(id))s='kv';return this.run(s,'readonly',o=>o?o.get(id):null).then(v=>this.db?v:this.mem[s].get(id));},
   range(s,lo,hi){return this.run(s,'readonly',o=>o?o.getAll(IDBKeyRange.bound(lo,hi)):null).then(v=>this.db?v:[...this.mem[s].values()].filter(x=>x.id>=lo&&x.id<=hi));},
   all(s){return this.run(s,'readonly',o=>o?o.getAll():null).then(v=>this.db?v:[...this.mem[s].values()]);},
-  put(s,v){if(s!=='content')markDirty();if(!this.db){this.mem[s].set(v.id,v);return Promise.resolve();}return this.run(s,'readwrite',o=>o.put(v));},
-  del(s,id){if(s!=='content')markDirty();if((s==='vocab'||s==='quotes'||s==='notes')&&!syncApplying){const g=LS.get('goneIds',{});g[id]=Date.now();LS.set('goneIds',g);}if(!this.db){this.mem[s].delete(id);return Promise.resolve();}return this.run(s,'readwrite',o=>o.delete(id));}
+  put(s,v){if(s==='books'&&v&&isArt(v.id))s='kv';if(s!=='content')markDirty();if(!this.db){this.mem[s].set(v.id,v);return Promise.resolve();}return this.run(s,'readwrite',o=>o.put(v));},
+  del(s,id){if(s==='books'&&isArt(id))s='kv';if(s!=='content')markDirty();if((s==='vocab'||s==='quotes'||s==='notes')&&!syncApplying){const g=LS.get('goneIds',{});g[id]=Date.now();LS.set('goneIds',g);}if(!this.db){this.mem[s].delete(id);return Promise.resolve();}return this.run(s,'readwrite',o=>o.delete(id));}
 };
 const S=Object.assign({size:20,theme:null,font:'mincho',pages:12,scroll:false,furi:'auto',mg:0},(()=>{try{return JSON.parse(localStorage.getItem('gyokan.settings'))||{};}catch(e){return {};}})());delete S.simple; // left in saved settings by the old simple view, which is gone
 if(!S.theme)S.theme=matchMedia('(prefers-color-scheme:dark)').matches?'sumi':'shiro';
@@ -665,7 +670,7 @@ async function importEpub(file){
 }
 
 /* ---------- home: today, shelf, vocab, settings ---------- */
-const BUILD=69;
+const BUILD=70;
 function plog(msg){try{const a=LS.get('posLog',[]),d=new Date();a.push(`${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')}:${String(d.getSeconds()).padStart(2,'0')} ${msg}`);LS.set('posLog',a.slice(-120));}catch(e){}}
 const pc1=x=>(x*100).toFixed(1)+'%';
 function slog(msg){try{const a=LS.get('syncLog',[]),d=new Date();a.push(`${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')} ${msg}`);LS.set('syncLog',a.slice(-90));}catch(e){}} // shown in settings and sent with the sync record, so devices on different versions can be told apart
@@ -696,7 +701,8 @@ const HUB_URL='https://jorddam.github.io/jphub/';
 // does not go on playing unseen. Pressing 動画 again while on it goes back to its library without reloading it.
 const VIDEO_URL='https://jorddam.github.io/kikitori/v2/?embed=1';
 // 記事 is the hub's own articles page (今日の5本, with the full history), shown in a frame like the hub itself: the hub signs in by itself
-// (passphrase or token), nothing is passed in or read out, and an article opens as an ordinary web page. Pressing 記事 again reloads the list.
+// (passphrase or token) and nothing is passed in. An article with a reading copy is handed to this app by that page and opens in the reader (see artReceive);
+// any article can still be opened as an ordinary web page from its card. Pressing 記事 again reloads the list.
 const ARTS_URL=HUB_URL+'articles/';
 // ゲーム is the hub's library opened on its games (the game picker: what is being played, levels, filters), in a frame like 記事. Pressing ゲーム again goes back to the list.
 const GAMES_URL=HUB_URL+'library/?t=games';
@@ -757,6 +763,28 @@ addEventListener('message',e=>{if(e.origin!==location.origin||!kyoFrame||e.sourc
   else if(m.type==='dandori:open-game'&&typeof m.url==='string'&&m.url.startsWith(HUB_URL+'library/?')&&m.url.length<400){setView('games').then(()=>{const f=frames.games;if(f)f.src=m.url;});}
   else if(m.type==='dandori:replan')DB.all('books').then(b=>{makePlan(b);renderHome();});
   else if(m.type==='dandori:shelf')setView('shelf');});
+/* ---------- 記事: an article handed over by the hub's articles page ----------
+   The 記事 tab is the hub's own articles page in a frame. For an article that has a reading copy (its text, saved by the hub's reader job),
+   that page reads the copy with its own sign-in and posts it here: { type:'jphub:read', article:{ id, url, title, source, author, date,
+   partial, html } }. It is taken only from that frame, on this origin. The text goes through the same clean-up as a book's (sanitize), with
+   pictures left out, and opens in the reader: look-up, furigana, highlights and 読んだ marks work as in a book. The copy and the place in it
+   stay on this device (they are not in the sync record). The top bar always has 「Safariで開く」 for the original page. */
+const ART_ID=/^art-[A-Za-z0-9]{1,64}$/;
+async function artReceive(a){
+  if(!a||typeof a!=='object'||!ART_ID.test(a.id||'')||typeof a.html!=='string'||!a.html||a.html.length>3e6){toast('記事を開けませんでした');return;}
+  const url=typeof a.url==='string'&&/^https?:\/\//i.test(a.url)?a.url:'',quiet=async fn=>{const was=syncApplying;syncApplying=true;const w=fn();syncApplying=was;await w;}; // saved without counting as a change to send
+  let book=await DB.get('books',a.id);const content=await DB.get('content',a.id);
+  if(!book||!content){
+    const box=document.createElement('div');sanitize(new DOMParser().parseFromString(a.html,'text/html').body,box,'a1.xhtml');for(const im of box.querySelectorAll('img'))im.remove();
+    const text=plainText(box);if(!text.trim()){toast('この記事には本文がありませんでした');return;}
+    const title=String(a.title||'').slice(0,200)||'（無題）';
+    book={id:a.id,title,author:String(a.source||a.author||'').slice(0,60),cover:null,added:Date.now(),opened:0,total:text.length,chapters:[{title,chars:text.length}],toc:[],pos:{ch:0,off:0},progress:0,status:'queue',excerpt:'',vertical:false,
+      art:{url,date:/^\d{4}-\d{2}-\d{2}$/.test(a.date||'')?a.date:'',partial:!!a.partial}};
+    await quiet(()=>Promise.all([DB.put('content',{id:a.id,chapters:[box.innerHTML],res:{}}),DB.put('books',book)]));}
+  else if(url&&(!book.art||book.art.url!==url)){book.art=Object.assign({},book.art,{url});await quiet(()=>DB.put('books',book));}
+  await openBook(a.id);}
+addEventListener('message',e=>{if(e.origin!==location.origin||!frames.arts||e.source!==frames.arts.contentWindow||!e.data||e.data.type!=='jphub:read')return;
+  artReceive(e.data.article).catch(()=>toast('記事を開けませんでした'));});
 function setView(v){const again=v in FRAMES&&view===v;view=v;LS.set('view',v);if(again){showFrames(v,true);return Promise.resolve();}return renderHome();}
 async function renderHome(){
   const books=await DB.all('books');for(const b of books)if(!b.status)b.status=b.opened?'reading':'queue';
@@ -1555,12 +1583,12 @@ function placeReadMarks(){
     if(b&&b!==flow&&b.contains(nd)&&!b.querySelector(BLOCKS))b.append(m);else nd.after(m);start=e;from=q+1;}
 }
 function readMarkAt(x,y){const vr=vrect();for(const m of flow.querySelectorAll('.rd')){const r=m.getBoundingClientRect();if(r.width<1||r.right<vr.left||r.left>vr.right||r.bottom<vr.top||r.top>vr.bottom)continue;const px=isV()?6:14,py=isV()?14:6;if(x>=r.left-px&&x<=r.right+px&&y>=r.top-py&&y<=r.bottom+py)return m;}return null;}
-function toggleRead(m){const b=R.book,e=+m.dataset.e,n=e-(+m.dataset.s),log=LS.get('readlog',{});b.read=b.read||{};const c=b.read[R.ch]=b.read[R.ch]||{};
+function toggleRead(m){const b=R.book,e=+m.dataset.e,n=e-(+m.dataset.s),lk=isArt(b.id)?'artlog':'readlog',log=LS.get(lk,{});b.read=b.read||{};const c=b.read[R.ch]=b.read[R.ch]||{};
   if(c[e]){const d=c[e][0];log[d]=Math.max(0,(log[d]||0)-c[e][1]);if(!log[d])delete log[d];{b.unread=b.unread||{};(b.unread[R.ch]=b.unread[R.ch]||{})[e]=tick(markTs(c[e]));}delete c[e];if(!Object.keys(c).length)delete b.read[R.ch];m.setAttribute('aria-pressed','false');for(const x of m.blocks||[])x.classList.remove('rd-done');}
   else{const d=todayStr();c[e]=[d,n,tick(((b.unread||{})[R.ch]||{})[e])];log[d]=(log[d]||0)+n;
     {const m=lastMark(b),len=b.chapters[m.ch]?b.chapters[m.ch].chars:0,r=len&&m.off>=len-1&&m.ch<b.chapters.length-1?{ch:m.ch+1,off:0}:{ch:m.ch,off:m.off};b.pos={ch:r.ch,off:r.off};b.progress=fracAt(b,r.ch,r.off);b.posAt=tick(Math.max(b.posAt||0,m.t));remember(b);R.anchor={ch:R.ch};R.moved=false;if(b.progress>=1)b.status='done';else if(b.status!=='reading')b.status='reading';}m.setAttribute('aria-pressed','true');for(const x of m.blocks||[])x.classList.add('rd-done');}
   quizCount(R.ch,+m.dataset.s,e,!!c[e],e>=R.text.length);
-  LS.set('readlog',log);DB.put('books',b).catch(()=>{});closeDict();}
+  LS.set(lk,log);DB.put('books',b).catch(()=>{});closeDict();}
 function quizStatsNode(){const l=LS.get('quizlog',{}),keys=Object.keys(QTYPES).filter(k=>l[k]&&l[k][1]);if(!keys.length)return null;const box=h('div',{class:'qstats'},h('h3',null,'読解クイズ　問題の種類ごとの正答率'));
   for(const k of Object.keys(QTYPES)){const c=l[k]||[0,0],pc=c[1]?Math.round(c[0]/c[1]*100):0;box.append(h('div',{class:'qrow'},h('span',null,QTYPES[k]),h('span',{class:'bar'},c[1]?h('i',{style:`width:${pc}%`}):null),h('span',{class:'num'},c[1]?`${pc}%　${c[0]}/${c[1]}`:'—')));}
   return box;}
@@ -1578,7 +1606,7 @@ function showStats(){const log=readByDay(),t=todayStr(),day=k=>{const d=new Date
       h('h3',null,'この30日間'),h('div',{class:'bars'},...last.map((n,i)=>h('i',n?{style:`height:${Math.max(3,n/mx*100)}%`,title:`${day(29-i)}　${f(n)}字`}:{'data-z':'',title:day(29-i)}))),
       h('div',{class:'axis'},h('span',null,day(29).slice(5).replace('-','/')),h('span',null,'今日'))));
   document.body.append(box);}
-function addLog(chars){const log=LS.get('log',{}),k=todayStr();log[k]=(log[k]||0)+chars;LS.set('log',log);}
+function addLog(chars){if(R.book&&isArt(R.book.id))return;const log=LS.get('log',{}),k=todayStr();log[k]=(log[k]||0)+chars;LS.set('log',log);}
 function next(){if(S.scroll){const p=R.pages[0];if(p.e>=R.extent-2){if(R.ch<R.book.chapters.length-1)loadChapter(R.ch+1,{off:0});}else scrollToC(p.s+R.B*.85);return;}
   if(R.page<R.pages.length-1){R.pend=R.g;R.moved=true;show(R.page+1);}else if(R.ch<R.book.chapters.length-1){R.pend=R.g;loadChapter(R.ch+1,{off:0});}}
 function prev(){if(S.scroll){const p=R.pages[0];if(p.s<=1){if(R.cut)stepBack();else if(R.ch>0)loadChapter(R.ch-1,{end:true});}else scrollToC(p.s-R.B*.85);return;}
@@ -1594,6 +1622,7 @@ async function openBook(id,at){
   // readings the book gives anywhere (names get furigana once, on first appearance): gathered quietly, earliest chapter first
   (async()=>{const m={};for(let i=0;i<content.chapters.length;i++){if(R.book!==book)return;const x=rubyMap(content.chapters[i]);for(const k in x)if(!m[k])m[k]=x[k];if(i%4===3)await new Promise(r=>setTimeout(r,30));}if(R.book===book)R.ruby=Object.assign(m,{});})();let acc=0;for(const c of book.chapters){R.before.push(acc);acc+=c.chars;}
   $('#rtitle').textContent=book.title;
+  {const art=isArt(id),url=art&&book.art&&book.art.url||'';$('#webBtn').hidden=!url;$('#webBtn').onclick=url?()=>window.open(url,'_blank','noopener,noreferrer'):null;$('#pplBtn').hidden=art;$('#back').textContent=art?'‹ 記事':'‹ 本棚';}
   const list=$('#tocList');list.textContent='';
   for(const t of (book.toc.length?book.toc:book.chapters.map((c,i)=>({title:c.title||`第${i+1}部分`,ch:i,frag:''}))))list.append(h('li',null,h('button',{'data-ch':t.ch,onclick:()=>{closePanels();setUi(false);loadChapter(t.ch,t.frag?{frag:t.frag}:null);}},t.title)));
   for(const b of document.querySelectorAll('[data-dir-v]'))b.setAttribute('aria-pressed',(b.dataset.dirV==='v')===book.vertical);setFlowButtons();setFuriButtons();
