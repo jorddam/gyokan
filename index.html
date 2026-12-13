@@ -430,7 +430,7 @@ body.drag #home{outline:2px dashed var(--accent);outline-offset:-14px}
   <div class="bar">
     <h1 class="mark">行間</h1>
     <nav class="tabs" aria-label="画面">
-      <button data-view="today">今日</button><button data-view="shelf">本棚</button><button data-view="arts">記事</button><button data-view="quotes">書き抜き</button><button data-view="video">動画</button><button data-view="games">ゲーム</button><button data-view="hub">ハブ</button><button data-view="settings">設定</button>
+      <button data-view="today">今日</button><button data-view="shelf">本棚</button><button data-view="arts">記事</button><button data-view="video">動画</button><button data-view="games">ゲーム</button><button data-view="hub">ハブ</button><button data-view="settings">設定</button>
     </nav>
     <button class="add" id="addBtn">本を追加</button>
   </div>
@@ -665,7 +665,7 @@ async function importEpub(file){
 }
 
 /* ---------- home: today, shelf, vocab, settings ---------- */
-const BUILD=68;
+const BUILD=69;
 function plog(msg){try{const a=LS.get('posLog',[]),d=new Date();a.push(`${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')}:${String(d.getSeconds()).padStart(2,'0')} ${msg}`);LS.set('posLog',a.slice(-120));}catch(e){}}
 const pc1=x=>(x*100).toFixed(1)+'%';
 function slog(msg){try{const a=LS.get('syncLog',[]),d=new Date();a.push(`${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')} ${msg}`);LS.set('syncLog',a.slice(-90));}catch(e){}} // shown in settings and sent with the sync record, so devices on different versions can be told apart
@@ -760,7 +760,7 @@ addEventListener('message',e=>{if(e.origin!==location.origin||!kyoFrame||e.sourc
 function setView(v){const again=v in FRAMES&&view===v;view=v;LS.set('view',v);if(again){showFrames(v,true);return Promise.resolve();}return renderHome();}
 async function renderHome(){
   const books=await DB.all('books');for(const b of books)if(!b.status)b.status=b.opened?'reading':'queue';
-  for(const t of document.querySelectorAll('.tabs button')){t.setAttribute('aria-current',t.dataset.view===view||(view==='vocab'&&t.dataset.view==='settings'));}
+  for(const t of document.querySelectorAll('.tabs button')){t.setAttribute('aria-current',t.dataset.view===view||((view==='vocab'||view==='quotes')&&t.dataset.view==='settings'));} // 単語帳 and 書き抜き are opened from 設定, so 設定 stays lit on them
   $('#addBtn').hidden=view!=='shelf'||!books.length;
   showFrames(view);if(view==='today'&&kyoReady&&kyoOn())$('#home').classList.add('hubon');else $('#kyo').hidden=true;
   if(view in FRAMES)return; // the hub and 動画 are not redrawn by background refreshes
@@ -1200,6 +1200,7 @@ function renderSettings(root){
   const out=h('output',null,String(S.pages)),bump=n=>{S.pages=clamp(S.pages+n,3,60);saveSettings();out.textContent=S.pages;};
   root.append(h('div',{class:'vhead'},h('div',null,h('h2',null,'設定'),h('small',{style:'opacity:.6'},`版 ${BUILD}`))),h('div',{class:'set'},
     h('div',{class:'row'},h('span',null,'単語帳',h('small',null,'保存した単語と、その日の復習。')),h('div',{class:'step'},h('button',{class:'ghost',onclick:()=>setView('vocab')},'単語帳を開く'))),
+    h('div',{class:'row'},h('span',null,'書き抜き',h('small',null,'読書中にハイライトした文と、その解説。')),h('div',{class:'step'},h('button',{class:'ghost',onclick:()=>setView('quotes')},'書き抜きを開く'))),
     h('div',{class:'row'},h('span',null,'一日のページ数',h('small',null,'1ページは600字。読書中の本に順番に割り振ります。月と年の目標もこの数から決まります。')),h('div',{class:'step'},h('button',{'aria-label':'減らす',onclick:()=>bump(-1)},'−'),out,h('button',{'aria-label':'増やす',onclick:()=>bump(1)},'＋'))),
     h('div',{class:'row'},h('span',null,'バックアップ',h('small',null,'読書位置・単語帳・設定を一つのファイルにします。本はEPUBから入れ直します。')),h('div',{class:'step'},h('button',{class:'ghost',onclick:exportBackup},'書き出す'),h('button',{class:'ghost',onclick:()=>$('#backupFile').click()},'読み込む'))),
     knownRow(),
