@@ -670,7 +670,7 @@ async function importEpub(file){
 }
 
 /* ---------- home: today, shelf, vocab, settings ---------- */
-const BUILD=70;
+const BUILD=71;
 function plog(msg){try{const a=LS.get('posLog',[]),d=new Date();a.push(`${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')}:${String(d.getSeconds()).padStart(2,'0')} ${msg}`);LS.set('posLog',a.slice(-120));}catch(e){}}
 const pc1=x=>(x*100).toFixed(1)+'%';
 function slog(msg){try{const a=LS.get('syncLog',[]),d=new Date();a.push(`${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')} ${msg}`);LS.set('syncLog',a.slice(-90));}catch(e){}} // shown in settings and sent with the sync record, so devices on different versions can be told apart
@@ -766,21 +766,27 @@ addEventListener('message',e=>{if(e.origin!==location.origin||!kyoFrame||e.sourc
 /* ---------- 記事: an article handed over by the hub's articles page ----------
    The 記事 tab is the hub's own articles page in a frame. For an article that has a reading copy (its text, saved by the hub's reader job),
    that page reads the copy with its own sign-in and posts it here: { type:'jphub:read', article:{ id, url, title, source, author, date,
-   partial, html } }. It is taken only from that frame, on this origin. The text goes through the same clean-up as a book's (sanitize), with
-   pictures left out, and opens in the reader: look-up, furigana, highlights and 読んだ marks work as in a book. The copy and the place in it
+   partial, html, images } }. It is taken only from that frame, on this origin. The text goes through the same clean-up as a book's (sanitize);
+   its pictures (images: { "img/01.webp": base64 }, small ones made by the job) are kept like a book's, and it opens in the reader: look-up, furigana, highlights and 読んだ marks work as in a book. The copy and the place in it
    stay on this device (they are not in the sync record). The top bar always has 「Safariで開く」 for the original page. */
-const ART_ID=/^art-[A-Za-z0-9]{1,64}$/;
+const ART_ID=/^art-[A-Za-z0-9]{1,64}$/,ART_IMG=/^img\/\d{2,3}\.(webp|jpg)$/;
 async function artReceive(a){
   if(!a||typeof a!=='object'||!ART_ID.test(a.id||'')||typeof a.html!=='string'||!a.html||a.html.length>3e6){toast('記事を開けませんでした');return;}
   const url=typeof a.url==='string'&&/^https?:\/\//i.test(a.url)?a.url:'',quiet=async fn=>{const was=syncApplying;syncApplying=true;const w=fn();syncApplying=was;await w;}; // saved without counting as a change to send
   let book=await DB.get('books',a.id);const content=await DB.get('content',a.id);
-  if(!book||!content){
-    const box=document.createElement('div');sanitize(new DOMParser().parseFromString(a.html,'text/html').body,box,'a1.xhtml');for(const im of box.querySelectorAll('img'))im.remove();
+  const pics=a.images&&typeof a.images==='object'?a.images:{},hasPics=Object.keys(pics).some(k=>ART_IMG.test(k));
+  // a copy taken before pictures were kept, with no 読んだ mark in it yet: it is taken again, now with its pictures
+  const old=book&&content&&hasPics&&!Object.keys(content.res||{}).length&&!(book.read&&Object.keys(book.read).length);
+  if(!book||!content||old){
+    const box=document.createElement('div'),res={};let bytes=0;sanitize(new DOMParser().parseFromString(a.html,'text/html').body,box,'a1.xhtml');
+    for(const im of [...box.querySelectorAll('img')]){const p=im.getAttribute('data-res')||'',b=ART_IMG.test(p)&&typeof pics[p]==='string'&&pics[p].length<2e6?pics[p]:null; // only the copy's own pictures, of a sane size
+      if(!b||bytes>16e6){im.remove();continue;}
+      if(!res[p])try{const bin=atob(b),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);res[p]={type:p.endsWith('.webp')?'image/webp':'image/jpeg',buf:u.buffer};bytes+=u.length;}catch(e){im.remove();}}
     const text=plainText(box);if(!text.trim()){toast('この記事には本文がありませんでした');return;}
     const title=String(a.title||'').slice(0,200)||'（無題）';
     book={id:a.id,title,author:String(a.source||a.author||'').slice(0,60),cover:null,added:Date.now(),opened:0,total:text.length,chapters:[{title,chars:text.length}],toc:[],pos:{ch:0,off:0},progress:0,status:'queue',excerpt:'',vertical:false,
       art:{url,date:/^\d{4}-\d{2}-\d{2}$/.test(a.date||'')?a.date:'',partial:!!a.partial}};
-    await quiet(()=>Promise.all([DB.put('content',{id:a.id,chapters:[box.innerHTML],res:{}}),DB.put('books',book)]));}
+    await quiet(()=>Promise.all([DB.put('content',{id:a.id,chapters:[box.innerHTML],res}),DB.put('books',book)]));}
   else if(url&&(!book.art||book.art.url!==url)){book.art=Object.assign({},book.art,{url});await quiet(()=>DB.put('books',book));}
   await openBook(a.id);}
 addEventListener('message',e=>{if(e.origin!==location.origin||!frames.arts||e.source!==frames.arts.contentWindow||!e.data||e.data.type!=='jphub:read')return;
