@@ -53,6 +53,7 @@ button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px so
 .book{position:relative;min-width:0}
 .cover{display:block;width:100%;aspect-ratio:5/7;border-radius:3px;overflow:hidden;background:var(--paper);box-shadow:0 1px 2px rgba(20,30,28,.18),0 14px 22px -14px rgba(20,30,28,.5);position:relative}
 .cover img{width:100%;height:100%;object-fit:cover;display:block}
+.book .cover,.book .cover img{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;-webkit-user-drag:none} /* holding a cover opens our own menu, not the system's picture menu */
 .cover .plain{position:absolute;inset:0;padding:16px 22px 16px 12px;writing-mode:vertical-rl;font-family:var(--mincho);font-weight:600;font-size:1rem;line-height:1.45;color:var(--text);border-right:7px solid var(--accent);overflow:hidden;text-align:start}
 .prog{height:2px;background:var(--line);margin-top:9px;border-radius:2px;overflow:hidden}
 .prog i{display:block;height:100%;background:var(--accent)}
@@ -701,7 +702,7 @@ async function importEpub(file,art){
 }
 
 /* ---------- home: today, shelf, vocab, settings ---------- */
-const BUILD=64;
+const BUILD=65;
 function plog(msg){try{const a=LS.get('posLog',[]),d=new Date();a.push(`${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')}:${String(d.getSeconds()).padStart(2,'0')} ${msg}`);LS.set('posLog',a.slice(-120));}catch(e){}}
 const pc1=x=>(x*100).toFixed(1)+'%';
 function slog(msg){try{const a=LS.get('syncLog',[]),d=new Date();a.push(`${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')} ${msg}`);LS.set('syncLog',a.slice(-90));}catch(e){}} // shown in settings and sent with the sync record, so devices on different versions can be told apart
@@ -757,6 +758,11 @@ addEventListener('online',()=>{if(view in FRAMES&&frameMsgs[view])frameLoad(view
    blank when the panel cannot load (first visit offline, or the task app is down). To keep the old 今日 for good on one device:
    localStorage 'gyokan.kyo' = '"off"'. */
 const KYO_URL=location.origin+'/dandori/?embed=gyokan#/today';
+// Put a book on the task app's list for today (plus 0) or tomorrow (plus 1). The task app takes what is left under 'dandori.inbox' in
+// this site's storage. The book goes by its title, author and length as well as its id, because the id differs on every device.
+function kyoAdd(b,plus){const d=new Date();d.setDate(d.getDate()+plus);const date=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  try{const l=JSON.parse(localStorage.getItem('dandori.inbox')||'[]');l.push({kind:'book',title:b.title,date,ref:{id:b.id,title:b.title,author:b.author||'',total:b.total}});
+    localStorage.setItem('dandori.inbox',JSON.stringify(l));toast(plus?'明日のタスクに追加しました':'今日のタスクに追加しました');}catch(e){toast('タスクに追加できませんでした');}}
 let kyoFrame=null,kyoReady=false;
 const kyoOn=()=>LS.get('kyo','')!=='off'&&location.protocol!=='file:';
 function kyoData(books){
@@ -780,7 +786,9 @@ function kyoShow(books){const box=$('#kyo');if(!kyoOn()){box.hidden=true;return;
   try{kyoFrame.contentWindow.postMessage(kyoData(books),location.origin);}catch(e){}}
 addEventListener('message',e=>{if(e.origin!==location.origin||!kyoFrame||e.source!==kyoFrame.contentWindow||!e.data)return;const m=e.data;
   if(m.type==='dandori:ready'){kyoReady=true;if(view==='today'&&readerEl.hidden)renderHome();}
-  else if(m.type==='dandori:open-book'&&typeof m.id==='string')openBook(m.id);
+  else if(m.type==='dandori:open-book')DB.all('books').then(bs=>{const b=bs.find(x=>x.id===m.id)||(m.sig&&bs.find(x=>sameBook(x,m.sig)));if(b)openBook(b.id);else toast('この本はこの端末の本棚にありません');});
+  else if(m.type==='dandori:open-video'&&typeof m.hash==='string'&&/^#\/(play|watch)\/[\w-]+$/.test(m.hash)){const had=!!frames.video; // a task for a video: show 動画 at that video
+    setView('video').then(()=>{const f=frames.video;if(!f)return;if(had){try{f.contentWindow.location.hash=m.hash;}catch(e){f.src=VIDEO_URL+m.hash;}}else f.src=VIDEO_URL+m.hash;});}
   else if(m.type==='dandori:replan')DB.all('books').then(b=>{makePlan(b);renderHome();});
   else if(m.type==='dandori:shelf')setView('shelf');});
 function setView(v){const again=v in FRAMES&&view===v;view=v;LS.set('view',v);if(again){showFrames(v,true);return Promise.resolve();}return renderHome();}
@@ -887,10 +895,19 @@ function renderShelf(root,books){
   for(const b of shown){
     const li=h('li',{class:'book'});
     const cover=h('button',{class:'cover',onclick:()=>openBook(b.id),'aria-label':`${b.title}を開く`},b.cover?h('img',{src:b.cover,alt:''}):h('span',{class:'plain'},b.title));
+    {// hold the cover (or right-click it) to put the book on today's or tomorrow's tasks; a hold never also opens the book
+      let t=null,held=false,x0=0,y0=0;const pick=n=>()=>{li.querySelector('.menu')?.remove();kyoAdd(b,n);};
+      const hold=()=>{held=true;document.querySelectorAll('.menu').forEach(m=>m.remove());li.append(h('div',{class:'menu',onclick:e=>e.stopPropagation()},h('button',{class:'plain',onclick:pick(0)},'今日のタスクに追加'),h('button',{class:'plain',onclick:pick(1)},'明日のタスクに追加')));};
+      cover.addEventListener('pointerdown',e=>{if(e.button)return;held=false;x0=e.clientX;y0=e.clientY;clearTimeout(t);t=setTimeout(hold,500);});
+      cover.addEventListener('pointermove',e=>{if(Math.abs(e.clientX-x0)>10||Math.abs(e.clientY-y0)>10)clearTimeout(t);});
+      for(const ev of ['pointerup','pointerleave','pointercancel'])cover.addEventListener(ev,()=>clearTimeout(t));
+      cover.addEventListener('contextmenu',e=>{e.preventDefault();clearTimeout(t);if(!held){hold();held=false;}});
+      cover.addEventListener('click',e=>{if(held){held=false;e.preventDefault();e.stopImmediatePropagation();}},true);}
     const more=h('button',{class:'more','aria-label':`${b.title}のメニュー`,onclick:ev=>{ev.stopPropagation();const open=li.querySelector('.menu');document.querySelectorAll('.menu').forEach(m=>m.remove());if(open)return;
       const menu=h('div',{class:'menu',onclick:e=>e.stopPropagation()}),move=async f=>{b.folder=f;if(f&&!folders.includes(f)){folders.push(f);LS.set('folders',folders);}await DB.put('books',b);renderHome();};
       const main=()=>{menu.textContent='';
         menu.append(h('button',{class:'plain',onclick:pick},b.folder?'フォルダを変える':'フォルダに入れる'));
+        menu.append(h('button',{class:'plain',onclick:()=>{menu.remove();kyoAdd(b,0);}},'今日のタスクに追加'),h('button',{class:'plain',onclick:()=>{menu.remove();kyoAdd(b,1);}},'明日のタスクに追加'));
         if(!S.simple)for(const [k,label] of [['reading','読書中にする'],['queue','積読に戻す'],['paused','休止する'],['done','読了にする']])if(b.status!==k)menu.append(h('button',{class:'plain',onclick:async()=>{b.status=k;await DB.put('books',b);renderHome();}},label));
         let armed=false;const del=h('button',{onclick:async()=>{if(!armed){armed=true;del.textContent='もう一度押すと削除します';return;}{const g=LS.get('gone',{});g[sigStr(b)]=tick(Math.max(b.added||0,g[sigStr(b)]||0));LS.set('gone',g);}await DB.del('books',b.id);await DB.del('content',b.id);if(b.pkg)bkRemove(b.pkg).catch(()=>{});toast('本棚から削除しました');renderHome();}},'本棚から削除');menu.append(del);};
       const pick=()=>{menu.textContent='';menu.append(h('div',{class:'lbl'},'フォルダ'));
