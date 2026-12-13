@@ -137,6 +137,8 @@ body.drag #home{outline:2px dashed var(--accent);outline-offset:-14px}
 #home.hubon{height:100%;min-height:0;max-width:none;display:flex;flex-direction:column;overflow:hidden;padding:calc(var(--sat) + 10px) 0 0}
 #home.hubon .bar{margin:0 0 8px;padding:0 calc(var(--sar) + 16px) 0 calc(var(--sal) + 16px);flex:none}
 #home.hubon #view{display:none}
+#kyo{flex:1;min-height:0;position:relative;background:#14161a}
+#kyo iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:block;background:#14161a;color-scheme:dark}
 #hub,#video,#arts{flex:1;min-height:0;position:relative;background:#111}
 #hub iframe,#video iframe,#arts iframe{position:absolute;inset:0;width:100%;height:100%;border:0;display:block;background:#111;color-scheme:dark}
 #hub .off,#video .off,#arts .off{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;color:var(--mute)}
@@ -461,6 +463,7 @@ body.drag #home{outline:2px dashed var(--accent);outline-offset:-14px}
   <div id="hub" hidden></div>
   <div id="video" hidden></div>
   <div id="arts" hidden></div>
+  <div id="kyo" hidden></div>
   <input type="file" id="file" accept=".epub,application/epub+zip" multiple hidden>
   <input type="file" id="backupFile" accept=".json,application/json" hidden>
   <input type="file" id="knownFile" accept=".txt,.csv,.json,text/plain,application/json" hidden>
@@ -698,7 +701,7 @@ async function importEpub(file,art){
 }
 
 /* ---------- home: today, shelf, vocab, settings ---------- */
-const BUILD=63;
+const BUILD=64;
 function plog(msg){try{const a=LS.get('posLog',[]),d=new Date();a.push(`${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')}:${String(d.getSeconds()).padStart(2,'0')} ${msg}`);LS.set('posLog',a.slice(-120));}catch(e){}}
 const pc1=x=>(x*100).toFixed(1)+'%';
 function slog(msg){try{const a=LS.get('syncLog',[]),d=new Date();a.push(`${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')} ${msg}`);LS.set('syncLog',a.slice(-90));}catch(e){}} // shown in settings and sent with the sync record, so devices on different versions can be told apart
@@ -746,16 +749,51 @@ function frameLoad(k,again){const F=FRAMES[k],box=$('#'+k);if(navigator.onLine==
 function showFrames(v,again){const on=v in FRAMES;$('#home').classList.toggle('hubon',on);
   for(const k in FRAMES){const box=$('#'+k),mine=k===v;if(!mine&&!box.hidden&&frames[k]&&FRAMES[k].leave)FRAMES[k].leave(frames[k]);box.hidden=!mine;if(mine)frameLoad(k,again);}}
 addEventListener('online',()=>{if(view in FRAMES&&frameMsgs[view])frameLoad(view);});addEventListener('offline',()=>{if(view in FRAMES&&!frames[view])frameLoad(view);});
+/* 今日 as the task app's Today panel (段取り Dandori, jorddam/dandori): another page of this same site, shown in a frame like ハブ and 動画.
+   This app still makes the reading plan and counts the pages. It sends them to the panel, already worded, and the panel draws them above
+   the day's tasks and sends back taps: open a book, rebuild the plan, open the shelf. The panel is on this same site, so it shares this
+   app's storage: for its own sync it tries this app's GitHub token (gyokan.sync) when it has none of its own, and reads nothing else.
+   The 今日 this app draws itself is still drawn underneath, and is what shows until the panel says it is ready, so the tab is never
+   blank when the panel cannot load (first visit offline, or the task app is down). To keep the old 今日 for good on one device:
+   localStorage 'gyokan.kyo' = '"off"'. */
+const KYO_URL=location.origin+'/dandori/?embed=gyokan#/today';
+let kyoFrame=null,kyoReady=false;
+const kyoOn=()=>LS.get('kyo','')!=='off'&&location.protocol!=='file:';
+function kyoData(books){
+  const plan=books.length?getPlan(books):{items:[]},rows=plan.items.map(it=>{const b=books.find(x=>x.id===it.id);return Object.assign({it,b},itemState(it,b));});
+  const next=rows.find(r=>!r.done),left=Math.ceil(rows.reduce((a,r)=>a+r.it.pages*(1-r.frac),0)),hb=rows.length?(next||rows[0]).b:null;
+  const log=readByDay(),d=new Date(),y=d.getFullYear(),t=todayStr(),ym=t.slice(0,7),yy=t.slice(0,4);let day=0,mon=0,yr=0;
+  for(const k in log){const p=log[k]/PAGE_CHARS;if(k===t)day+=p;if(k.startsWith(ym))mon+=p;if(k.startsWith(yy))yr+=p;}
+  const dim=new Date(y,d.getMonth()+1,0).getDate(),diy=Math.round((new Date(y+1,0,1)-new Date(y,0,1))/DAY);
+  return {type:'gyokan:today',has:books.length>0,known:Known.size,
+    goals:[{label:'今日',val:day,goal:S.pages},{label:'今月',val:mon,goal:S.pages*dim},{label:'今年',val:yr,goal:S.pages*diy}],
+    hero:hb?{id:hb.id,title:hb.title,author:hb.author||'',excerpt:(hb.excerpt||'').replace(/^\s+/,'').slice(0,240),
+      note:next?`今日はあと${left}ページ`:'今日の読書は完了しました',btn:next?(next.frac>0?'続きを読む':'読みはじめる'):'もう少し読む'}:null,
+    plan:rows.map(r=>({id:r.b.id,title:r.b.title,cover:r.b.cover||'',pages:r.it.pages,frac:r.frac,done:r.done,
+      status:r.done?'済み':r.frac>0?`あと${Math.max(1,Math.ceil(r.it.pages*(1-r.frac)))}ページ`:'これから'})),
+    t:{pages:'ページ',known:'知っている単語',words:'語',replan:'今日の分を組み直す',none:'今日読む本がありません',noneHint:'本棚で本を開くか「読書中」にすると、毎日の分がここに出ます。',
+      noBooks:'本棚は空です',noBooksHint:'EPUBを追加すると、ここに並びます。',shelf:'本棚を開く'}};}
+function kyoShow(books){const box=$('#kyo');if(!kyoOn()){box.hidden=true;return;}
+  if(!kyoFrame){kyoFrame=h('iframe',{src:KYO_URL,title:'今日のタスク',allow:'clipboard-write'});box.append(kyoFrame);}
+  if(!kyoReady){box.hidden=true;return;}
+  box.hidden=false;$('#home').classList.add('hubon');
+  try{kyoFrame.contentWindow.postMessage(kyoData(books),location.origin);}catch(e){}}
+addEventListener('message',e=>{if(e.origin!==location.origin||!kyoFrame||e.source!==kyoFrame.contentWindow||!e.data)return;const m=e.data;
+  if(m.type==='dandori:ready'){kyoReady=true;if(view==='today'&&readerEl.hidden)renderHome();}
+  else if(m.type==='dandori:open-book'&&typeof m.id==='string')openBook(m.id);
+  else if(m.type==='dandori:replan')DB.all('books').then(b=>{makePlan(b);renderHome();});
+  else if(m.type==='dandori:shelf')setView('shelf');});
 function setView(v){const again=v in FRAMES&&view===v;view=v;LS.set('view',v);if(again){showFrames(v,true);return Promise.resolve();}return renderHome();}
 async function renderHome(){
   const books=await DB.all('books');for(const b of books)if(!b.status)b.status=b.opened?'reading':'queue';
   if(S.simple&&view==='today')view='shelf';
   for(const t of document.querySelectorAll('.tabs button')){t.setAttribute('aria-current',t.dataset.view===view);t.hidden=S.simple&&t.dataset.view==='today';}
   $('#addBtn').hidden=view!=='shelf'||!books.length;
-  showFrames(view);if(view in FRAMES)return; // the hub and 動画 are not redrawn by background refreshes
+  showFrames(view);if(view==='today'&&kyoReady&&kyoOn())$('#home').classList.add('hubon');else $('#kyo').hidden=true;
+  if(view in FRAMES)return; // the hub and 動画 are not redrawn by background refreshes
   const kiji=view==='arts'||view==='today'?await artRows().catch(()=>[]):null; // gathered before the page is cleared: nothing below waits, so overlapping redraws cannot draw a section twice
   const root=$('#view');root.textContent='';
-  if(view==='shelf')renderShelf(root,books);else if(view==='arts')renderArts(root,kiji);else if(view==='vocab')await renderVocab(root);else if(view==='quotes')await renderQuotes(root,books.concat(await artsAll()));else if(view==='settings')renderSettings(root);else{renderToday(root,books);try{artTodayNode(root,kiji);}catch(e){}}
+  if(view==='shelf')renderShelf(root,books);else if(view==='arts')renderArts(root,kiji);else if(view==='vocab')await renderVocab(root);else if(view==='quotes')await renderQuotes(root,books.concat(await artsAll()));else if(view==='settings')renderSettings(root);else{renderToday(root,books);try{artTodayNode(root,kiji);}catch(e){}kyoShow(books);}
 }
 const emptyShelf=()=>h('div',{class:'empty'},h('p',{class:'big'},'本棚は空です'),h('p',null,'EPUBを追加すると、ここに並びます。'),h('button',{class:'add',onclick:()=>$('#file').click()},'EPUBを追加'));
 function heroNode(b,note,btn){return h('button',{class:'hero',onclick:()=>openBook(b.id),'aria-label':`${b.title}を読む`},
